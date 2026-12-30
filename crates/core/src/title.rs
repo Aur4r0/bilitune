@@ -320,7 +320,8 @@ pub fn retain_song_like_raw_tracks(tracks: &mut Vec<Track>) {
         ![
             "直播", "教程", "教学", "入门", "鼓谱", "琴谱", "弹唱", "幕后", "音高", "指弹",
             "加速", "抖音", "karaoke", "卡拉ok", "卡拉OK", "贝斯谱", "吉他谱", "钢琴谱",
-            "简谱", "光遇", "reaction", "混剪", "买断谱", "sky studio",
+            "简谱", "光遇", "reaction", "混剪", "买断谱", "sky studio", "钢琴课", "曲谱",
+            "乐评", "盘点",
         ]
         .iter()
         .any(|word| track.title.contains(word) || lower.contains(word))
@@ -362,7 +363,7 @@ fn is_display_song_like(track: &Track) -> bool {
     ![
         "直播", "教程", "教学", "入门", "鼓谱", "琴谱", "弹唱", "幕后", "音高", "加速",
         "抖音", "karaoke", "卡拉ok", "贝斯谱", "吉他谱", "钢琴谱", "简谱", "dj", "排版",
-        "考古", "舞美", "推介",
+        "考古", "舞美", "推介", "钢琴课", "曲谱", "乐评", "盘点",
     ]
     .iter()
     .any(|word| title.contains(word) || lower.contains(word))
@@ -1577,7 +1578,10 @@ mod tests {
             ),
             track("周杰伦在你耳边唱晴天", 271, 1),
             track("十年动态鼓谱", 206, 1),
+            track("《安静》周杰伦歌曲视频钢琴课", 180, 1),
+            track("周杰伦《夜曲》曲谱+教学", 200, 1),
         ];
+        retain_song_like_raw_tracks(&mut tracks);
         retain_song_like_tracks(&mut tracks);
         assert_eq!(tracks.len(), 1);
         assert_eq!(tracks[0].title, "晴天");

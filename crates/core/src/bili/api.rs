@@ -46,8 +46,9 @@ impl BiliApi {
         &self.client
     }
 
-    /// Search videos via `/x/web-interface/search/type` (`search_type=video`, `page_size=42`),
-    /// with direct `BV1...` lookup via `/x/web-interface/view` and fallback to `/x/web-interface/search/all/v2`.
+    /// Search songs via `/x/web-interface/search/type` (`search_type=video`, music `tids=3`,
+    /// duration under 10 minutes, `page_size=42`), with direct `BV1...` lookup via
+    /// `/x/web-interface/view` and fallback to `/x/web-interface/search/all/v2`.
     pub async fn search(&self, keyword: &str, page: u32) -> Result<Vec<Track>> {
         self.search_inner(keyword, page, true).await
     }
@@ -92,22 +93,24 @@ impl BiliApi {
         }
 
         let page_str = page.max(1).to_string();
+        let mut search_params = vec![
+            ("search_type", "video"),
+            ("keyword", trimmed),
+            ("page", page_str.as_str()),
+            ("page_size", "42"),
+        ];
+        if drop_compilations {
+            // Music parent category, and videos shorter than 10 minutes.
+            search_params.push(("tids", "3"));
+            search_params.push(("duration", "1"));
+        }
         if let Ok(json) = self
             .client
-            .get_json(
-                "/x/web-interface/search/type",
-                &[
-                    ("search_type", "video"),
-                    ("keyword", trimmed),
-                    ("page", page_str.as_str()),
-                    ("page_size", "42"),
-                ],
-                false,
-            )
+            .get_json("/x/web-interface/search/type", &search_params, false)
             .await
         {
             if let Ok(data) = BiliClient::extract_data(json) {
-                let mut tracks = parse_search_tracks(&data);
+                let mut tracks = parse_search_tracks(&data, drop_compilations);
                 if drop_compilations {
                     retain_query_matches(&mut tracks, trimmed);
                     retain_song_like_raw_tracks(&mut tracks);
@@ -136,7 +139,7 @@ impl BiliApi {
             )
             .await?;
         let data = BiliClient::extract_data(json)?;
-        let mut tracks = parse_search_tracks(&data);
+        let mut tracks = parse_search_tracks(&data, drop_compilations);
         if drop_compilations {
             retain_query_matches(&mut tracks, trimmed);
             retain_song_like_raw_tracks(&mut tracks);
@@ -614,7 +617,40 @@ fn is_direct_bvid(keyword: &str) -> bool {
         && keyword.bytes().all(|b| b.is_ascii_alphanumeric())
 }
 
-fn parse_search_track_item(item: &Value) -> Option<Track> {
+/// Music categories that usually contain playable songs. Commentary and tutorials stay out.
+const SONG_SEARCH_TIDS: &[i64] = &[3, 28, 29, 30, 31, 59, 130, 193, 265, 266, 267];
+
+fn parse_search_typeid(item: &Value) -> Option<i64> {
+    item.get("typeid")
+        .or_else(|| item.get("tid"))
+        .and_then(|value| {
+            value
+                .as_i64()
+                .or_else(|| value.as_str().and_then(|raw| raw.parse().ok()))
+        })
+}
+
+fn is_song_search_item(item: &Value) -> bool {
+    if let Some(kind) = item.get("type").and_then(Value::as_str) {
+        if kind != "video" {
+            return false;
+        }
+    }
+    match parse_search_typeid(item) {
+        Some(tid) => SONG_SEARCH_TIDS.contains(&tid),
+        None => true,
+    }
+}
+
+fn parse_search_track_item(item: &Value, songs_only: bool) -> Option<Track> {
+    if songs_only && !is_song_search_item(item) {
+        return None;
+    }
+    if let Some(kind) = item.get("type").and_then(Value::as_str) {
+        if kind != "video" {
+            return None;
+        }
+    }
     let bvid = item
         .get("bvid")
         .and_then(Value::as_str)
@@ -650,7 +686,7 @@ fn parse_search_track_item(item: &Value) -> Option<Track> {
     })
 }
 
-fn parse_search_tracks(data: &Value) -> Vec<Track> {
+fn parse_search_tracks(data: &Value, songs_only: bool) -> Vec<Track> {
     let Some(entries) = data.get("result").and_then(Value::as_array) else {
         return Vec::new();
     };
@@ -662,14 +698,14 @@ fn parse_search_tracks(data: &Value) -> Vec<Track> {
             }
             if let Some(items) = entry.get("data").and_then(Value::as_array) {
                 for item in items {
-                    if let Some(track) = parse_search_track_item(item) {
+                    if let Some(track) = parse_search_track_item(item, songs_only) {
                         tracks.push(track);
                     }
                 }
             }
             continue;
         }
-        if let Some(track) = parse_search_track_item(entry) {
+        if let Some(track) = parse_search_track_item(entry, songs_only) {
             tracks.push(track);
         }
     }
@@ -1302,6 +1338,86 @@ mod tests {
         assert!(reqs[0].request_line.contains("search_type=video"));
         assert!(reqs[0].request_line.contains("page=2"));
         assert!(reqs[0].request_line.contains("page_size=42"));
+        assert!(reqs[0].request_line.contains("tids=3"));
+        assert!(reqs[0].request_line.contains("duration=1"));
+    }
+
+    #[tokio::test]
+    async fn search_drops_classroom_gossip_and_music_commentary() {
+        let (base, _) = spawn_mock_server(|_, _| MockResponse {
+            status: 200,
+            body: r#"{
+                "code": 0,
+                "data": {
+                    "result": [
+                        {
+                            "bvid": "BV1song",
+                            "title": "周杰伦《晴天》",
+                            "author": "音乐台",
+                            "mid": 1,
+                            "duration": "4:29",
+                            "pic": "//i0.hdslb.com/s.jpg",
+                            "videos": 1,
+                            "type": "video",
+                            "typeid": "130"
+                        },
+                        {
+                            "bvid": "BV1class",
+                            "title": "《晴天》周杰伦-钢琴教程",
+                            "author": "钢琴课",
+                            "mid": 2,
+                            "duration": "",
+                            "pic": "//i0.hdslb.com/c.jpg",
+                            "videos": 1,
+                            "type": "ketang"
+                        },
+                        {
+                            "bvid": "BV1gossip",
+                            "title": "吵翻！爆周杰伦不能容忍王子出轨",
+                            "author": "娱乐号",
+                            "mid": 3,
+                            "duration": "4:04",
+                            "pic": "//i0.hdslb.com/g.jpg",
+                            "videos": 1,
+                            "type": "video",
+                            "typeid": "71"
+                        },
+                        {
+                            "bvid": "BV1review",
+                            "title": "周杰伦考古系列：现场专访",
+                            "author": "乐评号",
+                            "mid": 4,
+                            "duration": "8:13",
+                            "pic": "//i0.hdslb.com/r.jpg",
+                            "videos": 1,
+                            "type": "video",
+                            "typeid": 243
+                        },
+                        {
+                            "bvid": "BV1lesson",
+                            "title": "周杰伦《晴天》钢琴教学",
+                            "author": "教学号",
+                            "mid": 5,
+                            "duration": "4:32",
+                            "pic": "//i0.hdslb.com/l.jpg",
+                            "videos": 1,
+                            "type": "video",
+                            "typeid": "244"
+                        }
+                    ]
+                }
+            }"#
+            .into(),
+        })
+        .await;
+
+        let client = Arc::new(BiliClient::with_test_endpoints(base.clone(), base).unwrap());
+        let api = BiliApi::new(client);
+        let tracks = api.search("晴天", 1).await.unwrap();
+        assert_eq!(tracks.len(), 1);
+        assert_eq!(tracks[0].id.bvid, "BV1song");
+        assert_eq!(tracks[0].title, "晴天");
+        assert_eq!(tracks[0].artist.name, "周杰伦");
     }
 
     #[tokio::test]
