@@ -100,6 +100,13 @@ const TITLE_NOISE: &[&str] = &[
     "视频背景",
     "特别版",
     "简体",
+    "remix",
+    "ver.",
+    "ver",
+    "lars",
+    "三专",
+    "四专",
+    "四专经典",
 ];
 
 const ARTIST_JUNK: &[&str] = &[
@@ -138,7 +145,7 @@ const ARTIST_JUNK: &[&str] = &[
 
 /// Common Chinese surnames used to judge 2-3 character singer names.
 const COMMON_SURNAMES: &str = "\
-王李张刘陈杨黄赵周吴徐孙马朱胡郭何高林罗郑梁谢宋唐许韩冯邓曹彭曾肖萧田董袁潘于蒋蔡余杜叶程苏魏吕丁任沈姚卢姜崔钟谭陆汪范金石廖贾夏韦付方白邹孟熊秦邱江尹薛闫段雷侯龙史陶黎贺顾毛郝龚邵万钱严覃武戴莫孔向汤常温康施文牛樊葛邢安齐易乔伍庞颜倪庄聂章鲁岳翟殷詹申耿关兰焦俞左柳甘祝包宁尚符舒阮柯纪梅童凌毕单季裴霍涂成苗谷盛曲翁冉骆蓝路游辛靳管柴蒙鲍华喻祁蒲房滕屈饶解牟艾尤阳时穆农司卓古吉缪简车项连芦麦褚娄窦戚岑景党宫费卜冷晏席卫米柏宗瞿桂全佟应臧闵苟邬边卞姬师和仇栾隋商刁沙荣巫寇桑郎甄丛仲虞敖巩明佘池查麻苑迟邝那刀阿朴金云张劉陳楊黃趙吳孫馬羅鄭謝許馮鄧蕭盧鍾譚陸萬錢嚴單於葉餘蘇閆薑顧龔聶魯嶽歐陽";
+王李张刘陈杨黄赵周吴徐孙马朱胡郭何高林罗郑梁谢宋唐许韩冯邓曹彭曾肖萧田董袁潘于蒋蔡余杜叶程苏魏吕丁任沈姚卢姜崔钟谭陆汪范金石廖贾夏韦付方白邹孟熊秦邱江尹薛闫段雷侯龙史陶黎贺顾毛郝龚邵万钱严覃武戴莫孔向汤常温康施文牛樊葛邢安齐易乔伍庞颜倪庄聂章鲁岳翟殷詹申耿关兰焦俞左柳甘祝包宁尚符舒阮柯纪梅童凌毕单季裴霍涂成苗谷盛曲翁冉骆蓝路游辛靳管柴蒙鲍华喻祁蒲房滕屈饶解牟艾尤阳时穆农司卓古吉缪简车项连芦麦褚娄窦戚岑景党宫费卜冷晏席卫米柏宗瞿桂全佟应臧闵苟邬边卞姬师和仇栾隋商刁沙荣巫寇桑郎甄丛仲虞敖巩明佘池查麻苑迟邝那刀阿朴金云鹿郁羽容张劉陳楊黃趙吳孫馬羅鄭謝許馮鄧蕭盧鍾譚陸萬錢嚴單於葉餘蘇閆薑顧龔聶魯嶽歐陽";
 
 const TRAD_TO_SIMP: &[(char, char)] = &[
     ('劉', '刘'), ('陳', '陈'), ('張', '张'), ('華', '华'), ('蕭', '萧'), ('鄧', '邓'),
@@ -149,12 +156,22 @@ const TRAD_TO_SIMP: &[(char, char)] = &[
     ('會', '会'), ('對', '对'), ('開', '开'), ('關', '关'), ('東', '东'), ('樂', '乐'),
     ('風', '风'), ('雲', '云'), ('龍', '龙'), ('萬', '万'), ('裡', '里'), ('裏', '里'),
     ('臺', '台'), ('灣', '湾'), ('廣', '广'), ('東', '东'), ('門', '门'), ('們', '们'),
+    ('飛', '飞'), ('兒', '儿'), ('團', '团'), ('軒', '轩'), ('遊', '游'), ('記', '记'),
+    ('專', '专'),
 ];
 
 const PLACE_OR_EVENT_PREFIXES: &[&str] = &[
     "西安", "香港", "台北", "北京", "上海", "广州", "深圳", "南京", "杭州", "成都",
     "重庆", "武汉", "苏州", "澳门", "台湾", "巡回", "巡演", "演唱会", "现场", "世界",
-    "鸟巢", "红馆",
+    "鸟巢", "红馆", "贵阳", "厦门",
+];
+
+/// City names that are also real song titles and should survive singer-only search.
+const CITY_SONG_TITLES: &[&str] = &["成都"];
+
+const LEFTOVER_PLACE_TITLES: &[&str] = &[
+    "重庆", "贵阳", "西安", "香港", "台北", "厦门", "广州", "深圳", "武汉", "苏州",
+    "澳门", "巡回", "现场", "鸟巢", "红馆",
 ];
 
 const COMPOUND_SURNAMES: &[&str] = &[
@@ -162,7 +179,9 @@ const COMPOUND_SURNAMES: &[&str] = &[
     "慕容", "长孙", "宇文", "司空", "端木", "独孤",
 ];
 
-const KNOWN_SINGERS: &[&str] = &["光良", "刀郎", "阿杜", "阿桑", "那英"];
+const KNOWN_SINGERS: &[&str] = &[
+    "光良", "刀郎", "阿杜", "阿桑", "那英", "黄子弘凡", "宝石Gem", "Tank", "A-Lin",
+];
 
 const KNOWN_GROUPS: &[&str] = &[
     "五月天",
@@ -179,6 +198,28 @@ const KNOWN_GROUPS: &[&str] = &[
     "好妹妹乐队",
     "声音玩具",
     "旅行团乐队",
+    "羽泉",
+    "BY2",
+    "南征北战",
+    "南征北战NZBZ",
+    "飞儿乐团",
+    "F.I.R.",
+    "F.I.R.飞儿乐团",
+    "时代少年团",
+    "S.H.E",
+    "BEYOND",
+];
+
+const SINGER_ALIASES: &[&[&str]] = &[
+    &["南征北战nzbz", "南征北战"],
+    &["f.i.r.飞儿乐团", "飞儿乐团", "f.i.r.", "f.i.r", "fir"],
+    &["宝石gem"],
+    &["by2"],
+    &["时代少年团"],
+    &["s.h.e"],
+    &["beyond"],
+    &["tank"],
+    &["a-lin", "alin"],
 ];
 
 /// Parsed song name / singer used for display.
@@ -241,7 +282,7 @@ pub fn parse_song_display(raw_title: &str, artist_hint: &str) -> SongDisplay {
 
     title = strip_title_noise(&title);
     title = collapse_ws(&title)
-        .trim_matches(|ch| matches!(ch, '【' | '】' | '[' | ']' | '「' | '」' | '～' | '~'))
+        .trim_matches(|ch| matches!(ch, '【' | '】' | '[' | ']' | '「' | '」' | '«' | '»' | '～' | '~'))
         .to_string();
     artist = collapse_ws(&artist)
         .trim_matches(|ch| matches!(ch, '【' | '】' | '[' | ']' | '「' | '」' | '丨' | '|'))
@@ -339,7 +380,7 @@ pub fn retain_display_singer_matches(tracks: &mut Vec<Track>, keyword: &str) {
         let hay = fold_zh(&format!("{} {}", track.title, track.artist.name)).to_lowercase();
         singers
             .iter()
-            .any(|singer| hay.contains(&fold_zh(singer).to_lowercase()))
+            .any(|singer| hay_has_singer_or_token(&hay, singer))
     });
 }
 
@@ -351,7 +392,9 @@ pub fn retain_song_like_raw_tracks(tracks: &mut Vec<Track>) {
             "直播", "教程", "教学", "入门", "鼓谱", "琴谱", "弹唱", "幕后", "音高", "指弹",
             "加速", "抖音", "karaoke", "卡拉ok", "卡拉OK", "贝斯谱", "吉他谱", "钢琴谱",
             "简谱", "光遇", "reaction", "混剪", "买断谱", "sky studio", "钢琴课", "曲谱",
-            "乐评", "盘点", "大碟", "上线", "锐评", "点评", "解析", "official",
+            "乐评", "盘点", "大碟", "上线", "锐评", "点评", "解析",
+            "花絮", "练习室", "古早", "大尺度", "磁带", "卡座", "推荐",
+            "示范", "饭拍", "直拍", "短剧", "钢伴",
         ]
         .iter()
         .any(|word| track.title.contains(word) || lower.contains(word))
@@ -396,7 +439,11 @@ fn is_display_song_like(track: &Track) -> bool {
         || title.contains('］')
         || title.contains('：')
         || title.contains(':')
+        || title.contains('、')
+        || title.contains("- &")
+        || title.contains("-&")
         || title.starts_with('的')
+        || title.starts_with('之')
         || title.contains("出演")
         || title.contains("开场")
         || title.contains("最好听")
@@ -405,14 +452,54 @@ fn is_display_song_like(track: &Track) -> bool {
         || title.to_ascii_lowercase().contains("official")
         || title.contains("播放指數")
         || title.contains("播放指数")
+        || title.contains("花絮")
+        || title.contains("练习室")
+        || title.contains("出品")
+        || title.contains("视频")
+        || title.contains("推荐")
+        || title.contains("示范")
+        || title.contains("独奏")
+        || title.contains("尾奏")
+        || title.contains("口风琴")
+        || title.contains("钢伴")
+        || title.contains("磁带")
+        || title.contains("卡座")
+        || title.contains("饭拍")
+        || title.contains("直拍")
+        || title.contains("短剧")
+        || title.contains("很猛")
+        || title.contains("这方面")
+        || title.contains("音乐站")
+        || title.contains("音樂站")
+        || title.contains("音乐缘")
+        || title.contains("出道")
+        || title.contains("纯人声")
+        || title.contains("原声")
+        || title.contains("厦门场")
+        || title.to_ascii_lowercase().contains("vcr")
+        || title.to_ascii_lowercase().contains("solo")
     {
         return false;
+    }
+    if LEFTOVER_PLACE_TITLES.contains(&title) && !CITY_SONG_TITLES.contains(&title) {
+        return false;
+    }
+    if title == "爆了" {
+        return false;
+    }
+    if title.chars().count() == 6 && title.chars().all(is_cjk) {
+        let left: String = title.chars().take(3).collect();
+        let right: String = title.chars().skip(3).collect();
+        if looks_like_chinese_singer(&left) && looks_like_chinese_singer(&right) {
+            return false;
+        }
     }
     if matches!(
         title,
         "版" | "安" | "西安" | "香港" | "斥学员" | "纯净典藏版" | "惊艳演绎"
             | "传点自己爱听的" | "非常好听的歌" | "冷门好歌" | "吉他独奏" | "SHEN"
-            | "和声放大" | "忘词" | "吃还是要吃一点的" | "要死就死在"
+            | "和声放大" | "忘词" | "吃还是要吃一点的" | "要死就死在" | "原版"
+            | "压轴表演" | "现场直拍"
     ) {
         return false;
     }
@@ -472,11 +559,13 @@ pub fn refine_display_with_query(tracks: &mut [Track], keyword: &str) {
             let wanted = fold_zh(singer).to_lowercase();
             artist.contains(&wanted) && artist != wanted
         }) {
-            track.artist.name = singer.clone();
+            track.artist.name = display_performer(singer, keyword);
         } else if let Some(singer) = singers.iter().find(|singer| {
-            fold_zh(&track.artist.name).eq_ignore_ascii_case(&fold_zh(singer))
+            let artist = fold_zh(&track.artist.name).to_lowercase();
+            singer_aliases(singer).iter().any(|alias| artist == *alias)
+                || fold_zh(&track.artist.name).eq_ignore_ascii_case(&fold_zh(singer))
         }) {
-            track.artist.name = singer.clone();
+            track.artist.name = display_performer(singer, keyword);
         }
     }
 }
@@ -527,16 +616,19 @@ pub fn retain_display_not_just_singer(tracks: &mut Vec<Track>, keyword: &str) {
     let (_, songs) = query_roles(keyword);
     tracks.retain(|track| {
         let title = fold_zh(display_title_core(&track.title)).to_lowercase();
-        if singers
-            .iter()
-            .any(|singer| title == fold_zh(singer).to_lowercase())
-        {
+        if singers.iter().any(|singer| {
+            singer_aliases(singer)
+                .iter()
+                .any(|alias| title == *alias)
+        }) {
             return false;
         }
         if songs.is_empty()
-            && singers
-                .iter()
-                .any(|singer| title.contains(&fold_zh(singer).to_lowercase()))
+            && singers.iter().any(|singer| {
+                singer_aliases(singer)
+                    .iter()
+                    .any(|alias| title.contains(alias))
+            })
         {
             return false;
         }
@@ -571,8 +663,7 @@ fn query_roles(keyword: &str) -> (Vec<String>, Vec<String>) {
 }
 
 fn is_strong_singer_token(token: &str) -> bool {
-    KNOWN_GROUPS.iter().any(|group| *group == token)
-        || KNOWN_SINGERS.iter().any(|singer| *singer == token)
+    is_known_performer(token)
         || (token.chars().count() >= 3 && looks_like_chinese_singer(token))
         || COMPOUND_SURNAMES
             .iter()
@@ -655,10 +746,12 @@ fn parse_book_title(text: &str, hint: &str) -> Option<(String, String)> {
     let after_artist = extract_singer_from(after, false).unwrap_or_default();
     let event_artist = artist_from_event_brackets(text);
 
+    let known = known_performer_in_text(text).unwrap_or_default();
     let artist = [
         before.as_str(),
         after_artist.as_str(),
         event_artist.as_str(),
+        known.as_str(),
         hint,
     ]
     .into_iter()
@@ -772,9 +865,7 @@ fn parse_embedded_singer_title(text: &str, hint: &str) -> Option<(String, String
     }
 
     if let Some(singer) = extract_singer_from(&cleaned, true).filter(|name| {
-        looks_like_chinese_singer(name)
-            || KNOWN_GROUPS.iter().any(|group| group == name)
-            || KNOWN_SINGERS.iter().any(|known| known == name)
+        looks_like_chinese_singer(name) || is_known_performer(name)
     }) {
         let title = strip_title_noise(&cleaned.replace(&singer, " "));
         if !title.is_empty() && title != cleaned && title.chars().count() <= 12 {
@@ -782,7 +873,8 @@ fn parse_embedded_singer_title(text: &str, hint: &str) -> Option<(String, String
         }
     }
 
-    if let Some(singer) = leading_singer(&cleaned)
+    if let Some(singer) = known_performer_in_text(&cleaned)
+        .or_else(|| leading_singer(&cleaned))
         .or_else(|| trailing_singer(&cleaned))
         .or_else(|| find_singer_in_text(&cleaned))
     {
@@ -820,10 +912,7 @@ fn find_singer_in_text(text: &str) -> Option<String> {
         if run.is_empty() {
             return;
         }
-        if looks_like_singer(run)
-            || KNOWN_GROUPS.iter().any(|group| group == run)
-            || KNOWN_SINGERS.iter().any(|singer| singer == run)
-        {
+        if looks_like_singer(run) {
             *found = Some(run.clone());
         }
         run.clear();
@@ -929,8 +1018,7 @@ fn looks_like_singer(text: &str) -> bool {
     }
     looks_like_chinese_singer(trimmed)
         || looks_like_english_singer(trimmed)
-        || KNOWN_GROUPS.iter().any(|group| *group == trimmed)
-        || KNOWN_SINGERS.iter().any(|singer| *singer == trimmed)
+        || is_known_performer(trimmed)
 }
 
 fn looks_like_chinese_singer(text: &str) -> bool {
@@ -1063,9 +1151,7 @@ fn extract_singer_from(text: &str, prefer_last: bool) -> Option<String> {
         .filter(|token| !token.is_empty())
         .collect();
     let chinese = tokens.iter().filter(|token| {
-        looks_like_chinese_singer(token)
-            || KNOWN_GROUPS.iter().any(|group| group == token)
-            || KNOWN_SINGERS.iter().any(|singer| singer == token)
+        looks_like_chinese_singer(token) || is_known_performer(token)
     });
     let picked = if prefer_last {
         chinese.last()
@@ -1073,6 +1159,10 @@ fn extract_singer_from(text: &str, prefer_last: bool) -> Option<String> {
         chinese.into_iter().next()
     };
     if let Some(token) = picked {
+        return Some(token.clone());
+    }
+    let known = tokens.iter().find(|token| is_known_performer(token));
+    if let Some(token) = known {
         return Some(token.clone());
     }
     let english = tokens.iter().filter(|token| looks_like_english_singer(token));
@@ -1093,10 +1183,7 @@ fn leading_singer_prefix(text: &str) -> Option<String> {
     for len in [3usize, 2, 4] {
         if chars.len() > len {
             let name: String = chars[..len].iter().collect();
-            if looks_like_chinese_singer(&name)
-                || KNOWN_GROUPS.iter().any(|group| *group == name)
-                || KNOWN_SINGERS.iter().any(|singer| *singer == name)
-            {
+            if looks_like_chinese_singer(&name) || is_known_performer(&name) {
                 return Some(name);
             }
         }
@@ -1113,9 +1200,7 @@ fn leading_singer(text: &str) -> Option<String> {
         if chars.len() > len {
             let name: String = chars[..len].iter().collect();
             let rest: String = chars[len..].iter().collect();
-            if (looks_like_chinese_singer(&name)
-                || KNOWN_GROUPS.iter().any(|group| *group == name)
-                || KNOWN_SINGERS.iter().any(|singer| *singer == name))
+            if (looks_like_chinese_singer(&name) || is_known_performer(&name))
                 && rest.chars().all(is_cjk)
                 && (1..=4).contains(&rest.chars().count())
                 && !longer_singer_eats_place(&name, &rest)
@@ -1135,8 +1220,7 @@ fn trailing_singer(text: &str) -> Option<String> {
     for len in [3usize, 2, 4] {
         if chars.len() > len {
             let name: String = chars[chars.len() - len..].iter().collect();
-            if (looks_like_chinese_singer(&name)
-                || KNOWN_SINGERS.iter().any(|singer| *singer == name))
+            if (looks_like_chinese_singer(&name) || is_known_performer(&name))
                 && !longer_singer_eats_place(&name, "")
             {
                 return Some(name);
@@ -1383,13 +1467,109 @@ fn query_tokens(keyword: &str) -> Vec<String> {
 
 fn track_matches_tokens(track: &Track, tokens: &[String]) -> bool {
     let hay = fold_zh(&format!("{} {}", track.title, track.artist.name)).to_lowercase();
-    tokens
-        .iter()
-        .all(|token| hay.contains(&fold_zh(token).to_lowercase()))
+    tokens.iter().all(|token| hay_has_singer_or_token(&hay, token))
 }
 
 fn names_match(a: &str, b: &str) -> bool {
     fold_zh(a.trim()).eq_ignore_ascii_case(&fold_zh(b.trim()))
+}
+
+fn canonical_performer(name: &str) -> String {
+    let folded = fold_zh(name.trim()).to_lowercase();
+    KNOWN_SINGERS
+        .iter()
+        .chain(KNOWN_GROUPS.iter())
+        .find(|known| fold_zh(known).to_lowercase() == folded)
+        .map(|known| (*known).to_string())
+        .or_else(|| {
+            SINGER_ALIASES.iter().find_map(|group| {
+                group
+                    .iter()
+                    .any(|alias| *alias == folded)
+                    .then(|| {
+                        KNOWN_SINGERS
+                            .iter()
+                            .chain(KNOWN_GROUPS.iter())
+                            .find(|known| {
+                                let known_folded = fold_zh(known).to_lowercase();
+                                group.iter().any(|alias| *alias == known_folded)
+                            })
+                            .map(|known| (*known).to_string())
+                    })
+                    .flatten()
+            })
+        })
+        .unwrap_or_else(|| name.to_string())
+}
+
+fn display_performer(token: &str, keyword: &str) -> String {
+    let canonical = canonical_performer(token);
+    if fold_zh(&canonical).to_lowercase() != fold_zh(token).to_lowercase()
+        || KNOWN_SINGERS
+            .iter()
+            .chain(KNOWN_GROUPS.iter())
+            .any(|known| fold_zh(known).eq_ignore_ascii_case(&fold_zh(&canonical)))
+    {
+        return canonical;
+    }
+    original_query_casing(keyword, token)
+}
+
+fn original_query_casing(keyword: &str, lowered: &str) -> String {
+    keyword
+        .split(|ch: char| ch.is_whitespace() || matches!(ch, ',' | '，' | '/' | '|'))
+        .map(str::trim)
+        .find(|token| token.to_lowercase() == lowered)
+        .map(ToOwned::to_owned)
+        .unwrap_or_else(|| lowered.to_string())
+}
+
+fn known_performer_in_text(text: &str) -> Option<String> {
+    let hay = fold_zh(text).to_lowercase();
+    let mut names: Vec<&str> = KNOWN_GROUPS
+        .iter()
+        .chain(KNOWN_SINGERS.iter())
+        .copied()
+        .collect();
+    names.sort_by_key(|name| std::cmp::Reverse(name.chars().count()));
+    names.into_iter().find_map(|name| {
+        let needle = fold_zh(name).to_lowercase();
+        hay.contains(&needle).then(|| name.to_string())
+    })
+}
+
+fn is_known_performer(name: &str) -> bool {
+    let folded = fold_zh(name.trim()).to_lowercase();
+    if folded.is_empty() {
+        return false;
+    }
+    KNOWN_GROUPS
+        .iter()
+        .chain(KNOWN_SINGERS.iter())
+        .any(|known| fold_zh(known).to_lowercase() == folded)
+        || SINGER_ALIASES
+            .iter()
+            .any(|group| group.iter().any(|alias| *alias == folded))
+}
+
+fn singer_aliases(name: &str) -> Vec<String> {
+    let folded = fold_zh(name.trim()).to_lowercase();
+    let mut aliases = vec![folded.clone()];
+    for group in SINGER_ALIASES {
+        if group.iter().any(|alias| *alias == folded) {
+            aliases.extend(group.iter().map(|alias| (*alias).to_string()));
+        }
+    }
+    aliases.sort();
+    aliases.dedup();
+    aliases
+}
+
+fn hay_has_singer_or_token(hay: &str, token: &str) -> bool {
+    let hay = fold_zh(hay).to_lowercase();
+    singer_aliases(token)
+        .iter()
+        .any(|alias| !alias.is_empty() && hay.contains(alias))
 }
 
 fn fold_zh(text: &str) -> String {
@@ -1773,5 +1953,88 @@ mod tests {
     fn plus_sign_titles_are_compilations() {
         assert!(is_compilation_track(&track("会爱不完+肉麻情歌", 220, 1)));
         assert!(!is_compilation_track(&track("晴天", 269, 1)));
+    }
+
+    #[test]
+    fn unrecognized_stage_names_are_not_treated_as_song_titles() {
+        assert!(looks_like_singer("郁可唯"));
+        assert!(looks_like_singer("鹿晗"));
+        assert!(looks_like_singer("宝石Gem"));
+        assert!(looks_like_singer("BY2"));
+        assert!(looks_like_singer("黄子弘凡"));
+        assert!(looks_like_singer("F.I.R.飞儿乐团"));
+
+        let mut tracks = vec![track("过了", 240, 1)];
+        tracks[0].artist.name = "郁可唯".into();
+        retain_display_song_matches(&mut tracks, "郁可唯");
+        assert_eq!(tracks.len(), 1);
+
+        let mut tracks = vec![track("原来", 240, 1)];
+        tracks[0].artist.name = "南征北战".into();
+        retain_query_matches(&mut tracks, "南征北战NZBZ");
+        retain_display_singer_matches(&mut tracks, "南征北战NZBZ");
+        assert_eq!(tracks.len(), 1);
+    }
+
+    #[test]
+    fn leftover_non_song_titles_are_dropped() {
+        let mut tracks = vec![
+            track("晴天", 269, 1),
+            track("热门歌曲推荐", 240, 1),
+            track("吉他独奏慢速示范", 240, 1),
+            track("重庆", 240, 1),
+            track("现场 Live", 240, 1),
+            track("巡回 Live", 240, 1),
+            track("成都", 240, 1),
+        ];
+        retain_song_like_tracks(&mut tracks);
+        let titles: Vec<_> = tracks.iter().map(|item| item.title.as_str()).collect();
+        assert_eq!(titles, vec!["晴天", "成都"]);
+    }
+
+    #[test]
+    fn official_mv_raw_titles_are_kept_for_parsing() {
+        let mut tracks = vec![track("Tank《花香》Official MV", 240, 1)];
+        retain_song_like_raw_tracks(&mut tracks);
+        assert_eq!(tracks.len(), 1);
+        apply_song_display(&mut tracks[0]);
+        assert_eq!(tracks[0].title, "花香");
+        assert_eq!(tracks[0].artist.name, "Tank");
+    }
+
+    #[test]
+    fn query_refine_keeps_english_stage_name_casing() {
+        let mut tracks = vec![track("花香", 240, 1)];
+        tracks[0].artist.name = "tank".into();
+        refine_display_with_query(&mut tracks, "Tank");
+        assert_eq!(tracks[0].artist.name, "Tank");
+
+        let mut tracks = vec![track("后来的我们", 240, 1)];
+        tracks[0].artist.name = "a-lin".into();
+        refine_display_with_query(&mut tracks, "A-Lin");
+        assert_eq!(tracks[0].artist.name, "A-Lin");
+    }
+
+    #[test]
+    fn traditional_group_name_is_not_kept_as_song_title() {
+        let mut tracks = vec![track("飛兒樂團", 240, 1), track("千年之恋", 240, 1)];
+        for item in &mut tracks {
+            item.artist.name = "F.I.R.飞儿乐团".into();
+        }
+        retain_display_not_just_singer(&mut tracks, "F.I.R.飞儿乐团");
+        assert_eq!(tracks.len(), 1);
+        assert_eq!(tracks[0].title, "千年之恋");
+    }
+
+    #[test]
+    fn version_suffixes_are_stripped_from_song_titles() {
+        let parsed = parse_song_display("宝石Gem 飞鸟Remix", "宝石Gem");
+        assert_eq!(parsed.title, "飞鸟");
+        let parsed = parse_song_display("F.I.R. I don't care 三专", "F.I.R.飞儿乐团");
+        assert_eq!(parsed.title, "I don't care");
+        let parsed = parse_song_display("黄子弘凡 青火 Lars ver.", "黄子弘凡");
+        assert_eq!(parsed.title, "青火");
+        let parsed = parse_song_display("时代少年团«相遇»", "时代少年团");
+        assert_eq!(parsed.title, "相遇");
     }
 }
