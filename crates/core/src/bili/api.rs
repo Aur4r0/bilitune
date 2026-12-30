@@ -10,7 +10,8 @@ use crate::title::{
     prepare_track, prepare_tracks, refine_display_with_query, retain_display_not_just_singer,
     retain_display_singer_matches, retain_display_song_matches, retain_original_performance_matches,
     retain_original_singer_matches, retain_original_song_owner_matches, retain_query_matches,
-    retain_search_durations, retain_song_like_raw_tracks, retain_song_like_tracks,
+    english_search_aliases, retain_search_durations, retain_song_like_raw_tracks,
+    retain_song_like_tracks,
 };
 
 pub const QUALITY_K64: u32 = 30216;
@@ -161,6 +162,26 @@ impl BiliApi {
             }
         }
 
+        if page.max(1) == 1 && collected.len() < MIN_FILTERED_SONGS {
+            for alias in english_search_aliases(keyword) {
+                for alias_page in 1..=BASE_PAGES {
+                    if collected.len() >= MIN_FILTERED_SONGS {
+                        break;
+                    }
+                    match self
+                        .fetch_filtered_song_page_as(&alias, keyword, alias_page)
+                        .await
+                    {
+                        Ok(tracks) => {
+                            fetched_any = true;
+                            append_unique_tracks(&mut collected, &mut seen, tracks);
+                        }
+                        Err(err) => last_error = Some(err),
+                    }
+                }
+            }
+        }
+
         if !collected.is_empty() {
             return Ok(collected);
         }
@@ -189,6 +210,15 @@ impl BiliApi {
     }
 
     async fn fetch_filtered_song_page(&self, keyword: &str, page: u32) -> Result<Vec<Track>> {
+        self.fetch_filtered_song_page_as(keyword, keyword, page).await
+    }
+
+    async fn fetch_filtered_song_page_as(
+        &self,
+        search_keyword: &str,
+        filter_keyword: &str,
+        page: u32,
+    ) -> Result<Vec<Track>> {
         let page_str = page.max(1).to_string();
         let json = self
             .client
@@ -196,7 +226,7 @@ impl BiliApi {
                 "/x/web-interface/search/type",
                 &[
                     ("search_type", "video"),
-                    ("keyword", keyword),
+                    ("keyword", search_keyword),
                     ("page", page_str.as_str()),
                     ("page_size", "42"),
                     ("tids", "3"),
@@ -208,7 +238,7 @@ impl BiliApi {
         let data = BiliClient::extract_data(json)?;
         Ok(filter_song_tracks(
             parse_search_tracks(&data, true),
-            keyword,
+            filter_keyword,
         ))
     }
 

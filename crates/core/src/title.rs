@@ -128,6 +128,10 @@ const TITLE_NOISE: &[&str] = &[
     "三专",
     "四专",
     "四专经典",
+    "百万级装备试听",
+    "百万级装备",
+    "试听",
+    "中英字幕",
 ];
 
 const ARTIST_JUNK: &[&str] = &[
@@ -193,7 +197,7 @@ const CITY_SONG_TITLES: &[&str] = &["成都"];
 const LEFTOVER_PLACE_TITLES: &[&str] = &[
     "重庆", "贵阳", "西安", "香港", "台北", "厦门", "广州", "深圳", "武汉", "苏州",
     "澳门", "巡回", "现场", "鸟巢", "红馆", "哈尔滨", "南京", "杭州", "北京", "上海",
-    "宁波", "花莲", "高雄", "成都站",
+    "宁波", "花莲", "高雄", "成都站", "圣保罗",
 ];
 
 /// Signature songs that Bilibili uploads often tag with the wrong singer.
@@ -222,6 +226,18 @@ const KNOWN_SONG_OWNERS: &[(&str, &str)] = &[
     ("夜空中最亮的星", "逃跑计划"),
     ("说爱你", "蔡依林"),
     ("刻在我心底的名字", "卢广仲"),
+    ("uptown funk", "Bruno Mars"),
+    ("apt", "Bruno Mars"),
+    ("billie jean", "Michael Jackson"),
+    ("不为谁而作的歌", "林俊杰"),
+    ("love the way you lie", "Eminem"),
+    ("die with a smile", "Lady Gaga"),
+    ("something just like this", "Coldplay"),
+    ("my universe", "Coldplay"),
+    ("poker face", "Lady Gaga"),
+    ("don't look back in anger", "Oasis"),
+    ("hips don't lie", "Shakira"),
+    ("hips don’t lie", "Shakira"),
 ];
 
 const COMPOUND_SURNAMES: &[&str] = &[
@@ -270,6 +286,51 @@ const SINGER_ALIASES: &[&[&str]] = &[
     &["beyond"],
     &["tank"],
     &["a-lin", "alin"],
+];
+
+/// Mainstream English singers and the aliases Bilibili uploads actually use.
+const ENGLISH_SINGERS: &[(&str, &[&str])] = &[
+    ("Taylor Swift", &["taylor swift", "taylorswift", "泰勒斯威夫特", "泰勒·斯威夫特", "霉霉"]),
+    ("Adele", &["adele", "阿黛尔"]),
+    ("Ed Sheeran", &["ed sheeran", "edsheeran", "黄老板", "艾德希兰"]),
+    ("Bruno Mars", &["bruno mars", "brunomars", "布鲁诺马尔斯"]),
+    ("Billie Eilish", &["billie eilish", "billieeilish", "碧梨"]),
+    ("The Weeknd", &["the weeknd", "weeknd", "theweeknd", "威肯"]),
+    ("Coldplay", &["coldplay", "酷玩乐队", "酷玩"]),
+    ("Beyonce", &["beyonce", "beyoncé", "碧昂丝", "碧昂斯"]),
+    ("Lady Gaga", &["lady gaga", "ladygaga", "嘎嘎小姐"]),
+    ("Eminem", &["eminem", "埃米纳姆"]),
+    ("Ariana Grande", &["ariana grande", "arianagrande", "爱莉安娜"]),
+    ("Justin Bieber", &["justin bieber", "justinbieber", "贾斯汀比伯"]),
+    ("Rihanna", &["rihanna", "蕾哈娜"]),
+    ("Drake", &["drake"]),
+    ("Katy Perry", &["katy perry", "katyperry", "凯蒂佩里"]),
+    ("Shawn Mendes", &["shawn mendes", "shawnmendes"]),
+    ("Dua Lipa", &["dua lipa", "dualipa"]),
+    ("Olivia Rodrigo", &["olivia rodrigo", "oliviarodrigo"]),
+    ("Harry Styles", &["harry styles", "harrystyles"]),
+    ("Sam Smith", &["sam smith", "samsmith"]),
+    ("Imagine Dragons", &["imagine dragons", "imaginedragons", "梦龙乐队", "梦龙"]),
+    ("Maroon 5", &["maroon 5", "maroon5", "魔力红"]),
+    ("Linkin Park", &["linkin park", "linkinpark", "林肯公园"]),
+    ("Green Day", &["green day", "greenday"]),
+    ("Queen", &["queen"]),
+    ("Michael Jackson", &["michael jackson", "michaeljackson", "迈克尔杰克逊"]),
+    ("Westlife", &["westlife", "西城男孩"]),
+    ("Backstreet Boys", &["backstreet boys", "backstreetboys", "后街男孩"]),
+    ("OneRepublic", &["onerepublic", "one republic"]),
+    ("Charlie Puth", &["charlie puth", "charlieputh"]),
+    ("Sia", &["sia"]),
+    ("ROSÉ", &["rosé", "rose", "朴彩英"]),
+    ("BTS", &["bts"]),
+    ("The Chainsmokers", &["the chainsmokers", "chainsmokers"]),
+    ("Nicki Minaj", &["nicki minaj", "nickiminaj"]),
+    ("Daft Punk", &["daft punk", "daftpunk"]),
+    ("Tim McGraw", &["tim mcgraw", "timmcgraw"]),
+    ("Anderson .Paak", &["anderson .paak", "anderson paak", ".paak"]),
+    ("Mark Ronson", &["mark ronson", "markronson"]),
+    ("Avicii", &["avicii"]),
+    ("JID", &["jid"]),
 ];
 
 /// Parsed song name / singer used for display.
@@ -367,8 +428,27 @@ pub fn parse_song_display(raw_title: &str, artist_hint: &str) -> SongDisplay {
         title = format!("{title} Live");
     }
     title = collapse_internal_live(&title);
+    title = strip_english_title_tail(&title);
+    title = clean_english_display_title(&title);
     if let Some(collab) = format_collab_singers(&artist) {
         artist = collab;
+    }
+    if let Some(collab) = english_collab_from_text(&raw) {
+        artist = collab;
+    }
+    artist = dedup_collab_artist(&artist);
+    if let Some(full) = english_singer_in_text(&raw) {
+        if artist_is_english_fragment(&artist, full) || known_english_singer(&artist).is_some() {
+            artist = full.to_string();
+        }
+        let stripped = strip_english_singer_from_title(&title, full);
+        if !stripped.is_empty() && stripped != title {
+            title = stripped;
+        }
+    }
+    if let Some(swapped) = swap_english_song_and_singer(&title, &artist) {
+        title = swapped.0;
+        artist = swapped.1;
     }
 
     SongDisplay {
@@ -454,6 +534,16 @@ pub fn prepare_track(mut track: Track) -> Track {
 
 /// Keep search hits whose raw title or uploader still contains the query terms.
 pub fn retain_query_matches(tracks: &mut Vec<Track>, keyword: &str) {
+    if let Some((singer, songs)) = split_english_singer_query(keyword) {
+        tracks.retain(|track| {
+            let hay = format!("{} {}", track.title, track.artist.name);
+            english_hay_has_singer(&hay, singer)
+                && songs.iter().all(|song| {
+                    fold_latin(&hay).to_lowercase().contains(&song.to_lowercase())
+                })
+        });
+        return;
+    }
     let tokens = query_tokens(keyword);
     if tokens.is_empty() {
         return;
@@ -469,9 +559,9 @@ pub fn retain_display_singer_matches(tracks: &mut Vec<Track>, keyword: &str) {
     }
     tracks.retain(|track| {
         let hay = fold_zh(&format!("{} {}", track.title, track.artist.name)).to_lowercase();
-        singers
-            .iter()
-            .any(|singer| hay_has_singer_or_token(&hay, singer))
+        singers.iter().any(|singer| {
+            hay_has_singer_or_token(&hay, singer) || english_hay_has_singer(&hay, singer)
+        })
     });
 }
 
@@ -490,6 +580,11 @@ pub fn retain_song_like_raw_tracks(tracks: &mut Vec<Track>) {
             "又火了", "一听前奏", "suno",
             "talk", "混音", "第一排", "颁奖", "頒獎", "典礼", "典禮", "搜查线", "focus",
             "vs", "更喜欢谁", "友好向",
+            "小品", "一首歌回顾", "职业生涯", "live show", "真正顶级", "北美必吃榜",
+            "侧拍", "小提琴", "violin", "萨拉萨蒂", "bootleg", "pop mix", "remix",
+            "熟肉", "硬广", "格莱美", "劲歌热舞", "fanmade", "visualiser",
+            "closed captioned", "slowed", "reverb", "mashup", "prores",
+            "发布新歌", "欧美风",
         ]
         .iter()
         .any(|word| track.title.contains(word) || lower.contains(word))
@@ -519,14 +614,13 @@ pub fn retain_original_song_owner_matches(tracks: &mut Vec<Track>, keyword: &str
     }
     tracks.retain(|track| {
         let parsed = parse_song_display(&track.title, &track.artist.name);
-        let Some(owner) = known_song_owner(display_title_core(&parsed.title)) else {
+        let song = display_title_core(&parsed.title);
+        let Some(owner) = known_song_owner(song) else {
             return true;
         };
-        if singers.iter().any(|singer| names_match(singer, owner)) {
-            return true;
-        }
-        let hay = fold_zh(&track.title).to_lowercase();
-        hay_has_singer_or_token(&hay, owner)
+        singers
+            .iter()
+            .any(|singer| song_owner_allows(song, owner, singer, &track.title))
     });
 }
 
@@ -560,6 +654,9 @@ fn is_display_song_like(track: &Track) -> bool {
     if title.is_empty() {
         return false;
     }
+    if !title.chars().any(|ch| ch.is_alphanumeric()) {
+        return false;
+    }
     if title.chars().any(|ch| {
         matches!(
             ch,
@@ -568,7 +665,7 @@ fn is_display_song_like(track: &Track) -> bool {
     }) {
         return false;
     }
-    if title.chars().count() > 16 {
+    if title.chars().count() > english_title_limit(title) {
         return false;
     }
     if title.chars().count() > 8 && title.contains('唱') {
@@ -665,8 +762,17 @@ fn is_display_song_like(track: &Track) -> bool {
         || title.eq_ignore_ascii_case("talk")
         || title.eq_ignore_ascii_case("aaa")
         || title.eq_ignore_ascii_case("vs")
+        || title.eq_ignore_ascii_case("中英")
+        || title.eq_ignore_ascii_case("live show")
+        || title.to_ascii_lowercase().ends_with(" 中英")
+        || title.contains('"')
+        || title.to_ascii_lowercase().contains("mix")
+        || title.to_ascii_lowercase().contains("bootleg")
         || title.contains("演唱会")
         || title.contains("音乐会")
+        || title.contains("小品")
+        || title.contains("必吃榜")
+        || title.contains("真正顶级")
     {
         return false;
     }
@@ -700,8 +806,15 @@ fn is_display_song_like(track: &Track) -> bool {
         "版" | "安" | "西安" | "香港" | "斥学员" | "纯净典藏版" | "惊艳演绎"
             | "传点自己爱听的" | "非常好听的歌" | "冷门好歌" | "吉他独奏" | "SHEN"
             | "和声放大" | "忘词" | "吃还是要吃一点的" | "要死就死在" | "原版"
-            | "压轴表演" | "现场直拍"
+            | "压轴表演" | "现场直拍" | "回归单曲" | "双语" | "中英" | "中字"
+            | "熟肉" | "早期" | "降调男版" | "硬广" | "格莱美" | "保密协议" | "美哭"
+            | "最喜欢的版本" | "好听到哭" | "高音公主" | "极致" | "欧美风音乐"
+            | "早年劲歌热舞表演" | "辣妹舞曲" | "情人节首播" | "中文" | "组"
+            | "黄氏铁手" | "这辈子都不可能" | "同类之鸟" | "音源"
     ) {
+        return false;
+    }
+    if is_english_leftover_title(title) {
         return false;
     }
     let lower = title.to_ascii_lowercase();
@@ -727,10 +840,16 @@ pub fn retain_display_song_matches(tracks: &mut Vec<Track>, keyword: &str) {
     if songs.is_empty() {
         return;
     }
+    let phrase = songs.join(" ");
     tracks.retain(|track| {
-        songs
-            .iter()
-            .any(|song| title_has_independent_token(&track.title, song))
+        let title = display_title_core(&track.title).to_lowercase();
+        if songs.len() > 1 && phrase.chars().any(|ch| ch.is_ascii_alphabetic()) {
+            title == phrase || title.contains(&phrase)
+        } else {
+            songs
+                .iter()
+                .any(|song| title_has_independent_token(&track.title, song))
+        }
     });
 }
 
@@ -756,6 +875,24 @@ pub fn refine_display_with_query(tracks: &mut [Track], keyword: &str) {
             }
         }
         if format_collab_singers(&track.artist.name).is_some() {
+            if let Some(singer) = singers.iter().find(|singer| known_english_singer(singer).is_some())
+            {
+                track.artist.name = expand_english_collab(&track.artist.name, singer);
+            }
+            continue;
+        }
+        if let Some(singer) = singers.iter().find(|singer| known_english_singer(singer).is_some()) {
+            let canonical = known_english_singer(singer).unwrap_or(singer);
+            if known_english_singer(&track.artist.name).is_none() {
+                track.artist.name = canonical.to_string();
+            }
+        }
+        if let Some(singer) = singers.iter().find(|singer| {
+            artist_is_english_fragment(&track.artist.name, singer)
+                || known_english_singer(&track.artist.name)
+                    .is_some_and(|known| names_match(known, singer) || known.eq_ignore_ascii_case(singer))
+        }) {
+            track.artist.name = display_performer(singer, keyword);
             continue;
         }
         if let Some(singer) = singers.iter().find(|singer| {
@@ -770,6 +907,23 @@ pub fn refine_display_with_query(tracks: &mut [Track], keyword: &str) {
                 || fold_zh(&track.artist.name).eq_ignore_ascii_case(&fold_zh(singer))
         }) {
             track.artist.name = display_performer(singer, keyword);
+        }
+    }
+
+    if songs.is_empty() {
+        for track in tracks.iter_mut() {
+            let title_core = display_title_core(&track.title).to_lowercase();
+            if singers.iter().any(|singer| {
+                title_core == fold_latin(singer).to_lowercase()
+                    || known_english_singer(&title_core)
+                        .is_some_and(|known| known.eq_ignore_ascii_case(singer))
+            }) && looks_like_english_song(&track.artist.name)
+            {
+                let live = track.title.ends_with(" Live") || track.artist.name.to_ascii_lowercase().ends_with(" live");
+                let song = display_title_core(&track.artist.name).to_string();
+                track.artist.name = display_performer(&title_core, keyword);
+                track.title = if live { format!("{song} Live") } else { song };
+            }
         }
     }
 }
@@ -832,6 +986,12 @@ pub fn retain_display_not_just_singer(tracks: &mut Vec<Track>, keyword: &str) {
                 singer_aliases(singer)
                     .iter()
                     .any(|alias| title.contains(alias))
+                    || known_english_singer(singer).is_some_and(|known| {
+                        known
+                            .split_whitespace()
+                            .next()
+                            .is_some_and(|first| title == first.to_lowercase())
+                    })
             })
         {
             return false;
@@ -841,6 +1001,9 @@ pub fn retain_display_not_just_singer(tracks: &mut Vec<Track>, keyword: &str) {
 }
 
 fn query_roles(keyword: &str) -> (Vec<String>, Vec<String>) {
+    if let Some((singer, songs)) = split_english_singer_query(keyword) {
+        return (vec![singer.to_lowercase()], songs);
+    }
     let tokens = query_tokens(keyword);
     let strong_singers: Vec<String> = tokens
         .iter()
@@ -1087,17 +1250,21 @@ fn parse_embedded_singer_title(text: &str, hint: &str) -> Option<(String, String
         if !title.is_empty() && title != cleaned && title.chars().count() <= 12 {
             return Some((pick_song_token(&title), singer));
         }
+        if looks_like_english_song(&title) {
+            return Some((title, singer));
+        }
         if let Some(song) = ascii_song_token(&cleaned) {
             return Some((song, singer));
         }
     }
 
     if let Some(singer) = known_performer_in_text(&cleaned)
+        .or_else(|| english_singer_in_text(&cleaned).map(str::to_string))
         .or_else(|| leading_singer(&cleaned))
         .or_else(|| trailing_singer(&cleaned))
         .or_else(|| find_singer_in_text(&cleaned))
     {
-        let title = strip_title_noise(&cleaned.replacen(&singer, " ", 1));
+        let title = strip_english_singer_from_title(&cleaned, &singer);
         if !title.is_empty() {
             let picked = pick_song_token(&title);
             if (is_clickbait_token(&picked) || picked.chars().count() > 12)
@@ -1137,13 +1304,17 @@ fn is_clickbait_token(token: &str) -> bool {
         .any(|word| token.contains(word))
 }
 
+fn is_latin_song_char(ch: char) -> bool {
+    ch == '\'' || ch.is_ascii_alphanumeric() || (ch.is_alphabetic() && !is_cjk(ch))
+}
+
 fn ascii_song_token(text: &str) -> Option<String> {
-    text.split(|ch: char| !ch.is_ascii_alphanumeric())
+    text.split(|ch: char| !is_latin_song_char(ch))
         .find(|token| {
-            let len = token.len();
-            (2..=12).contains(&len)
-                && token.chars().any(|ch| ch.is_ascii_alphabetic())
-                && token.chars().all(|ch| ch.is_ascii_alphanumeric())
+            let len = token.chars().count();
+            (2..=16).contains(&len)
+                && token.chars().any(|ch| ch.is_alphabetic())
+                && token.chars().all(is_latin_song_char)
                 && !matches!(
                     token.to_ascii_lowercase().as_str(),
                     "live" | "mv" | "ai" | "dj" | "ost" | "hd" | "hq" | "flac" | "talk" | "aaa"
@@ -1553,9 +1724,19 @@ fn strip_noise_word(text: &str, noise: &str) -> String {
     let needle = noise.to_ascii_lowercase();
     if let Some(idx) = lower.find(&needle) {
         let end = idx + needle.len();
-        let prev_ok = idx == 0 || !lower.as_bytes()[idx - 1].is_ascii_alphanumeric();
+        let needle_is_cjk = needle.chars().any(is_cjk);
+        let prev_ok = idx == 0
+            || needle_is_cjk
+            || !lower[..idx]
+                .chars()
+                .next_back()
+                .is_some_and(|ch| ch.is_ascii_alphanumeric());
         let next_ok = end == lower.len()
-            || !lower.as_bytes()[end].is_ascii_alphanumeric()
+            || needle_is_cjk
+            || !lower[end..]
+                .chars()
+                .next()
+                .is_some_and(|ch| ch.is_ascii_alphanumeric())
             || needle.chars().any(|ch| ch.is_ascii_digit());
         if prev_ok && next_ok {
             let mut out = String::new();
@@ -1865,6 +2046,9 @@ fn names_match(a: &str, b: &str) -> bool {
 }
 
 fn canonical_performer(name: &str) -> String {
+    if let Some(english) = known_english_singer(name) {
+        return english.to_string();
+    }
     let folded = fold_zh(name.trim()).to_lowercase();
     KNOWN_SINGERS
         .iter()
@@ -1895,6 +2079,7 @@ fn canonical_performer(name: &str) -> String {
 fn display_performer(token: &str, keyword: &str) -> String {
     let canonical = canonical_performer(token);
     if fold_zh(&canonical).to_lowercase() != fold_zh(token).to_lowercase()
+        || known_english_singer(&canonical).is_some()
         || KNOWN_SINGERS
             .iter()
             .chain(KNOWN_GROUPS.iter())
@@ -1906,6 +2091,9 @@ fn display_performer(token: &str, keyword: &str) -> String {
 }
 
 fn original_query_casing(keyword: &str, lowered: &str) -> String {
+    if keyword.trim().eq_ignore_ascii_case(lowered) {
+        return keyword.trim().to_string();
+    }
     keyword
         .split(|ch: char| ch.is_whitespace() || matches!(ch, ',' | '，' | '/' | '|'))
         .map(str::trim)
@@ -1934,6 +2122,41 @@ fn known_song_owner(title: &str) -> Option<&'static str> {
         .iter()
         .find(|(song, _)| fold_zh(song).to_lowercase() == folded)
         .map(|(_, owner)| *owner)
+}
+
+fn song_owner_allows(song: &str, owner: &str, singer: &str, raw_title: &str) -> bool {
+    if names_match(singer, owner)
+        || known_english_singer(singer).is_some_and(|known| names_match(known, owner))
+    {
+        return true;
+    }
+    let folded_song = fold_zh(song).to_lowercase();
+    let featured = match folded_song.as_str() {
+        "给我一首歌的时间" => &["蔡依林"][..],
+        "die with a smile" => &["Bruno Mars"][..],
+        "love the way you lie" => &["Rihanna"][..],
+        "apt" => &["ROSÉ"][..],
+        "something just like this" => &["The Chainsmokers"][..],
+        "my universe" => &["BTS"][..],
+        "uptown funk" => &["Mark Ronson"][..],
+        _ => &[][..],
+    };
+    if featured.iter().any(|name| {
+        names_match(singer, name)
+            || known_english_singer(singer).is_some_and(|known| names_match(known, name))
+    }) {
+        return true;
+    }
+    let raw = fold_zh(raw_title).to_lowercase();
+    let collab = raw_title.contains('&')
+        || raw_title.contains('＆')
+        || raw_title.contains('×')
+        || raw.contains(" feat")
+        || raw.contains(" ft.")
+        || raw.contains(" ft ");
+    collab
+        && (hay_has_singer_or_token(&raw, owner) || english_hay_has_singer(&raw, owner))
+        && (hay_has_singer_or_token(&raw, singer) || english_hay_has_singer(&raw, singer))
 }
 
 fn format_collab_singers(text: &str) -> Option<String> {
@@ -2005,7 +2228,528 @@ fn split_collab_parts(text: &str) -> Vec<String> {
     parts
 }
 
+/// Extra Bilibili queries that can fill an English singer search.
+pub fn english_search_aliases(keyword: &str) -> Vec<String> {
+    let Some((singer, songs)) = split_english_singer_query(keyword) else {
+        return Vec::new();
+    };
+    let Some((_, aliases)) = ENGLISH_SINGERS
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case(singer))
+    else {
+        return Vec::new();
+    };
+    let song_tail = songs.join(" ");
+    aliases
+        .iter()
+        .copied()
+        .filter(|alias| {
+            alias.chars().any(is_cjk) && !alias.eq_ignore_ascii_case(keyword.trim())
+        })
+        .map(|alias| {
+            if song_tail.is_empty() {
+                alias.to_string()
+            } else {
+                format!("{alias} {song_tail}")
+            }
+        })
+        .take(2)
+        .collect()
+}
+
+fn english_title_limit(title: &str) -> usize {
+    if title.chars().all(|ch| ch.is_ascii() || ch.is_whitespace() || matches!(ch, '\'' | '-' | '.' | '&'))
+    {
+        42
+    } else {
+        16
+    }
+}
+
+fn fold_latin(text: &str) -> String {
+    text.chars()
+        .map(|ch| match ch {
+            'é' | 'É' | 'è' | 'ê' | 'ë' => 'e',
+            'á' | 'à' | 'â' | 'ä' => 'a',
+            'í' | 'ì' | 'î' => 'i',
+            'ó' | 'ò' | 'ô' | 'ö' => 'o',
+            'ú' | 'ù' | 'û' | 'ü' => 'u',
+            'ñ' => 'n',
+            'ç' => 'c',
+            _ => ch,
+        })
+        .collect()
+}
+
+fn english_key(text: &str) -> String {
+    fold_latin(text)
+        .chars()
+        .filter(|ch| ch.is_ascii_alphanumeric() || is_cjk(*ch))
+        .flat_map(|ch| ch.to_lowercase())
+        .collect()
+}
+
+fn known_english_singer(text: &str) -> Option<&'static str> {
+    let key = english_key(text);
+    if key.is_empty() {
+        return None;
+    }
+    ENGLISH_SINGERS.iter().find_map(|(name, aliases)| {
+        let matched = english_key(name) == key
+            || aliases.iter().any(|alias| english_key(alias) == key);
+        matched.then_some(*name)
+    })
+}
+
+fn english_singer_aliases(name: &str) -> Vec<String> {
+    ENGLISH_SINGERS
+        .iter()
+        .find(|(known, _)| known.eq_ignore_ascii_case(name))
+        .map(|(known, aliases)| {
+            let mut values = vec![known.to_lowercase(), english_key(known)];
+            values.extend(aliases.iter().map(|alias| alias.to_lowercase()));
+            values.extend(aliases.iter().map(|alias| english_key(alias)));
+            values.sort();
+            values.dedup();
+            values
+        })
+        .unwrap_or_else(|| vec![name.to_lowercase()])
+}
+
+fn english_singer_in_text(text: &str) -> Option<&'static str> {
+    let hay = english_key(text);
+    let folded = fold_latin(text).to_lowercase();
+    let mut best: Option<(&'static str, usize)> = None;
+    for (name, aliases) in ENGLISH_SINGERS {
+        let mut keys = vec![english_key(name), name.to_lowercase()];
+        keys.extend(aliases.iter().map(|alias| english_key(alias)));
+        keys.extend(aliases.iter().map(|alias| alias.to_lowercase()));
+        for key in keys {
+            if key.chars().count() < 3 {
+                continue;
+            }
+            if hay.contains(&english_key(&key)) || folded.contains(&key) {
+                let len = key.chars().count();
+                if best.is_none_or(|(_, best_len)| len > best_len) {
+                    best = Some((*name, len));
+                }
+            }
+        }
+    }
+    best.map(|(name, _)| name)
+}
+
+fn split_english_singer_query(keyword: &str) -> Option<(&'static str, Vec<String>)> {
+    let trimmed = keyword.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some(singer) = known_english_singer(trimmed) {
+        return Some((singer, Vec::new()));
+    }
+    let lower = fold_latin(trimmed).to_lowercase();
+    let mut best: Option<(&'static str, String)> = None;
+    for (name, aliases) in ENGLISH_SINGERS {
+        let mut phrases = vec![name.to_lowercase()];
+        phrases.extend(aliases.iter().map(|alias| alias.to_lowercase()));
+        phrases.sort_by_key(|phrase| std::cmp::Reverse(phrase.chars().count()));
+        for phrase in phrases {
+            if phrase.chars().count() < 3 {
+                continue;
+            }
+            if let Some(rest) = strip_query_phrase(&lower, &phrase) {
+                let rest_len = phrase.chars().count();
+                if best.as_ref().is_none_or(|(_, current)| rest_len > current.chars().count()) {
+                    best = Some((*name, rest));
+                }
+            }
+        }
+    }
+    best.map(|(singer, rest)| (singer, query_tokens(&rest)))
+}
+
+fn strip_query_phrase(query: &str, phrase: &str) -> Option<String> {
+    if query == phrase {
+        return Some(String::new());
+    }
+    if let Some(rest) = query.strip_prefix(phrase) {
+        let rest = rest.trim();
+        if rest.is_empty() || query.as_bytes().get(phrase.len()) == Some(&b' ') {
+            return Some(rest.to_string());
+        }
+    }
+    if let Some(rest) = query.strip_suffix(phrase) {
+        let rest = rest.trim();
+        if rest.is_empty() || rest.ends_with(' ') || query[..query.len() - phrase.len()].ends_with(' ')
+        {
+            return Some(rest.to_string());
+        }
+    }
+    None
+}
+
+fn english_hay_has_singer(hay: &str, singer: &str) -> bool {
+    let Some(name) = known_english_singer(singer).or_else(|| {
+        ENGLISH_SINGERS
+            .iter()
+            .find(|(known, _)| known.eq_ignore_ascii_case(singer))
+            .map(|(known, _)| *known)
+    }) else {
+        return fold_latin(hay)
+            .to_lowercase()
+            .contains(&fold_latin(singer).to_lowercase());
+    };
+    let folded = fold_latin(hay).to_lowercase();
+    english_singer_aliases(name)
+        .iter()
+        .any(|alias| english_alias_in_text(&folded, alias))
+}
+
+fn english_alias_in_text(hay: &str, alias: &str) -> bool {
+    if alias.is_empty() {
+        return false;
+    }
+    if alias.chars().any(is_cjk) {
+        return hay.contains(alias) || english_key(hay).contains(&english_key(alias));
+    }
+    let hay_key = format!(" {} ", hay.split_whitespace().collect::<Vec<_>>().join(" "));
+    let alias_key = alias.split_whitespace().collect::<Vec<_>>().join(" ");
+    if hay_key.contains(&format!(" {alias_key} ")) {
+        return true;
+    }
+    english_key(hay).contains(&english_key(alias)) && alias.chars().count() >= 8
+}
+
+fn strip_english_singer_from_title(text: &str, singer: &str) -> String {
+    let mut title = text.to_string();
+    let mut phrases = vec![singer.to_string()];
+    if let Some(name) = known_english_singer(singer) {
+        phrases.extend(english_singer_aliases(name));
+    }
+    phrases.sort_by_key(|phrase| std::cmp::Reverse(phrase.chars().count()));
+    for phrase in phrases {
+        if phrase.chars().count() < 3 {
+            continue;
+        }
+        let lower: Vec<char> = fold_latin(&title).to_lowercase().chars().collect();
+        let needle: Vec<char> = fold_latin(&phrase).to_lowercase().chars().collect();
+        if needle.is_empty() || lower.len() < needle.len() {
+            continue;
+        }
+        if let Some(idx) = lower
+            .windows(needle.len())
+            .position(|window| window == needle.as_slice())
+        {
+            let chars: Vec<char> = title.chars().collect();
+            let kept: String = chars[..idx]
+                .iter()
+                .chain(chars[idx + needle.len()..].iter())
+                .collect();
+            title = collapse_ws(&kept);
+            break;
+        }
+    }
+    strip_title_noise(&title)
+}
+
+fn clean_english_display_title(title: &str) -> String {
+    let live = title.to_ascii_lowercase().ends_with(" live");
+    let mut core = display_title_core(title).trim().to_string();
+    if core.contains('.')
+        && core
+            .chars()
+            .all(|ch| ch.is_ascii_alphabetic() || ch == '.' || ch.is_whitespace())
+    {
+        core = collapse_ws(&core.replace('.', " "));
+    }
+    for suffix in ["Hi", "HD", "hi", "hd", "II"] {
+        if core.ends_with(suffix) && core.chars().count() > suffix.chars().count() + 2 {
+            let stem: String = core
+                .chars()
+                .take(core.chars().count() - suffix.chars().count())
+                .collect();
+            if stem
+                .trim_end()
+                .chars()
+                .last()
+                .is_some_and(|ch| ch.is_alphabetic())
+            {
+                core = stem.trim().to_string();
+            }
+        }
+    }
+    if let Some((left, right)) = core.split_once(" - ") {
+        if is_english_title_tail(right) {
+            core = left.trim().to_string();
+        }
+    }
+    loop {
+        let before = core.clone();
+        let lower = core.to_ascii_lowercase();
+        for suffix in ENGLISH_TITLE_TAILS {
+            if lower.ends_with(suffix) && core.chars().count() > suffix.chars().count() {
+                let keep = core.chars().count() - suffix.chars().count();
+                core = core
+                    .chars()
+                    .take(keep)
+                    .collect::<String>()
+                    .trim()
+                    .trim_end_matches('-')
+                    .trim()
+                    .to_string();
+            }
+        }
+        if core == before {
+            break;
+        }
+    }
+    if core.chars().any(|ch| ch.is_ascii_alphabetic()) && core.chars().any(is_cjk) {
+        let english = collapse_ws(
+            &core
+                .chars()
+                .filter(|ch| {
+                    ch.is_ascii_alphanumeric()
+                        || ch.is_whitespace()
+                        || matches!(ch, '\'' | '-' | '&' | '$')
+                })
+                .collect::<String>(),
+        );
+        if english.chars().count() >= 3 {
+            core = english;
+        }
+    }
+    if live && !core.is_empty() {
+        format!("{core} Live")
+    } else {
+        core
+    }
+}
+
+const ENGLISH_TITLE_TAILS: &[&str] = &[
+    " music video",
+    " visualiser video",
+    " closed captioned",
+    " acoustic",
+    " extended",
+    " explicit",
+    " stripped",
+    " orange version",
+    " internet version",
+    " slowed & reverb",
+    " snl",
+    " one night only",
+    " no crowd version",
+    " ncs fanmade",
+    " fanmade",
+    " world music awards",
+    " the x factor uk",
+    " star academy",
+    " a colors show",
+    " colors show",
+    " billie by finneas",
+    " short film",
+    " global film project",
+    " epic orchestra",
+    " prores",
+    " video mashup",
+    " brzy songs",
+    " 英文歌词",
+    " 英文",
+    " 音源",
+    " 发布新歌",
+    " hybrid theory",
+    " kamikaze",
+    " live - hd",
+    " - live - hd",
+    " liva at sofi stadium",
+    " decaf",
+    " lyric video",
+    " with lyric video",
+    " captioned",
+    " chzf",
+    " hd",
+    " ii",
+];
+
+fn is_english_title_tail(text: &str) -> bool {
+    let lower = text.trim().to_ascii_lowercase();
+    matches!(
+        lower.as_str(),
+        "hybrid theory"
+            | "kamikaze"
+            | "live"
+            | "hd"
+            | "live - hd"
+            | "acoustic"
+            | "extended"
+            | "music video"
+    ) || ENGLISH_TITLE_TAILS
+        .iter()
+        .any(|tail| lower == tail.trim() || format!(" {lower}").ends_with(tail))
+}
+
+fn is_english_leftover_title(title: &str) -> bool {
+    let lower = title.to_ascii_lowercase();
+    if title.starts_with('&') || title.starts_with('＆') {
+        return true;
+    }
+    if matches!(
+        lower.as_str(),
+        "the" | "dr" | "this" | "make" | "live" | "hong kong" | "avicii" | "you" | "only"
+            | "captioned" | "guy" | "j fla" | "nathan schaumann" | "the national"
+    ) {
+        return true;
+    }
+    if lower.contains("hong kong") || lower.contains("no crowd") || lower == "beyonc" {
+        return true;
+    }
+    if title.contains('@') || title.ends_with('组') || title.contains("喵呜") {
+        return true;
+    }
+    if title.contains(" & ") || title.contains('&') && !title.eq_ignore_ascii_case("s&m") {
+        let parts: Vec<&str> = title.split('&').map(str::trim).filter(|part| !part.is_empty()).collect();
+        if parts.len() >= 2
+            && parts
+                .iter()
+                .all(|part| part.chars().count() >= 8 || part.contains(' '))
+        {
+            return true;
+        }
+    }
+    if lower.contains(" x ") {
+        return true;
+    }
+    known_english_singer(title).is_some()
+}
+
+fn dedup_collab_artist(artist: &str) -> String {
+    let mut names = Vec::new();
+    for part in artist.split('&').map(str::trim).filter(|part| !part.is_empty()) {
+        let canonical = known_english_singer(part).unwrap_or(part);
+        if !names.iter().any(|seen: &String| seen.eq_ignore_ascii_case(canonical)) {
+            names.push(canonical.to_string());
+        }
+    }
+    if names.is_empty() {
+        artist.to_string()
+    } else {
+        names.join(" & ")
+    }
+}
+
+fn english_collab_from_text(text: &str) -> Option<String> {
+    let folded = fold_latin(text).to_lowercase();
+    let mut found: Vec<(&'static str, usize)> = Vec::new();
+    for (name, aliases) in ENGLISH_SINGERS {
+        let mut phrases = vec![name.to_lowercase()];
+        phrases.extend(aliases.iter().map(|alias| alias.to_lowercase()));
+        let mut best_idx = None;
+        for phrase in phrases {
+            if phrase.chars().count() < 3 {
+                continue;
+            }
+            if let Some(idx) = folded.find(&phrase) {
+                if english_alias_in_text(&folded, &phrase) {
+                    best_idx = Some(best_idx.map_or(idx, |current: usize| current.min(idx)));
+                }
+            }
+        }
+        if let Some(idx) = best_idx {
+            found.push((*name, idx));
+        }
+    }
+    found.sort_by_key(|(_, idx)| *idx);
+    found.dedup_by_key(|(name, _)| *name);
+    if found.len() < 2 {
+        return None;
+    }
+    let mut names: Vec<String> = found.into_iter().map(|(name, _)| name.to_string()).collect();
+    names.dedup();
+    if names.len() < 2 {
+        return None;
+    }
+    Some(names.join(" & "))
+}
+
+fn strip_english_title_tail(title: &str) -> String {
+    let live = title.to_ascii_lowercase().ends_with(" live");
+    let mut core = display_title_core(title).trim().to_string();
+    for suffix in [" 中英", " 中字", " 双语", " official video", " lyrics"] {
+        if core.to_ascii_lowercase().ends_with(suffix) {
+            let keep = core.chars().count().saturating_sub(suffix.chars().count());
+            core = core.chars().take(keep).collect::<String>().trim().to_string();
+        }
+    }
+    if live {
+        format!("{core} Live")
+    } else {
+        core
+    }
+}
+
+fn artist_is_english_fragment(artist: &str, singer: &str) -> bool {
+    let Some(name) = known_english_singer(singer).or(known_english_singer(artist)) else {
+        let artist_key = english_key(artist);
+        let singer_key = english_key(singer);
+        return !artist_key.is_empty()
+            && artist_key != singer_key
+            && singer_key.contains(&artist_key);
+    };
+    if known_english_singer(artist).is_some_and(|known| known == name) {
+        return true;
+    }
+    let artist_key = english_key(artist);
+    let singer_key = english_key(name);
+    !artist_key.is_empty() && singer_key.contains(&artist_key)
+}
+
+fn expand_english_collab(artist: &str, singer: &str) -> String {
+    let Some(full) = known_english_singer(singer) else {
+        return artist.to_string();
+    };
+    artist
+        .split('&')
+        .map(|part| {
+            let part = part.trim();
+            if artist_is_english_fragment(part, full) {
+                full.to_string()
+            } else {
+                part.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" & ")
+}
+
+fn looks_like_english_song(text: &str) -> bool {
+    let trimmed = display_title_core(text);
+    !trimmed.is_empty()
+        && known_english_singer(trimmed).is_none()
+        && trimmed.chars().any(|ch| ch.is_ascii_alphabetic())
+        && trimmed.chars().count() <= 42
+}
+
+fn swap_english_song_and_singer(title: &str, artist: &str) -> Option<(String, String)> {
+    let title_core = display_title_core(title);
+    let artist_core = display_title_core(artist);
+    let title_singer = known_english_singer(title_core)?;
+    if known_english_singer(artist_core).is_some() || !looks_like_english_song(artist_core) {
+        return None;
+    }
+    let live = title.to_ascii_lowercase().ends_with(" live")
+        || artist.to_ascii_lowercase().ends_with(" live");
+    let song = if live {
+        format!("{artist_core} Live")
+    } else {
+        artist_core.to_string()
+    };
+    Some((song, title_singer.to_string()))
+}
+
 fn is_known_performer(name: &str) -> bool {
+    if known_english_singer(name).is_some() {
+        return true;
+    }
     let folded = fold_zh(name.trim()).to_lowercase();
     if folded.is_empty() {
         return false;
@@ -2020,6 +2764,9 @@ fn is_known_performer(name: &str) -> bool {
 }
 
 fn singer_aliases(name: &str) -> Vec<String> {
+    if let Some(english) = known_english_singer(name) {
+        return english_singer_aliases(english);
+    }
     let folded = fold_zh(name.trim()).to_lowercase();
     let mut aliases = vec![folded.clone()];
     for group in SINGER_ALIASES {
@@ -2673,9 +3420,8 @@ mod tests {
             track("周杰伦&蔡依林《给我一首歌的时间》", 240, 1),
         ];
         retain_original_song_owner_matches(&mut tracks, "李荣浩");
-        assert_eq!(tracks.len(), 2);
+        assert_eq!(tracks.len(), 1);
         assert_eq!(tracks[0].title, "李荣浩《模特》");
-        assert_eq!(tracks[1].title, "周杰伦&蔡依林《给我一首歌的时间》");
 
         let mut tracks = vec![track("周杰伦&蔡依林《给我一首歌的时间》", 240, 1)];
         retain_original_song_owner_matches(&mut tracks, "蔡依林");
@@ -2708,5 +3454,123 @@ mod tests {
         retain_original_song_owner_matches(&mut tracks, "林俊杰");
         assert_eq!(tracks.len(), 1);
         assert_eq!(tracks[0].title, "林俊杰《江南》");
+    }
+
+    #[test]
+    fn english_singer_queries_keep_the_full_name() {
+        let parsed = parse_song_display(
+            "霉霉《Love Story》超清MV｜Taylor Swift 泰勒·斯威夫特",
+            "音乐台",
+        );
+        assert_eq!(parsed.title, "Love Story");
+        assert_eq!(parsed.artist, "Taylor Swift");
+
+        let parsed = parse_song_display("The Weeknd-A Lonely Night【𝗛𝗶-𝗥𝗲𝘀无损】", "音乐台");
+        assert_eq!(parsed.title, "A Lonely Night");
+        assert_eq!(parsed.artist, "The Weeknd");
+
+        let parsed = parse_song_display("Hello - Adele【Hi-Res】百万级装备试听", "音乐台");
+        assert_eq!(parsed.title, "Hello");
+        assert_eq!(parsed.artist, "Adele");
+
+        let mut tracks = vec![track("Love Story", 240, 1), track("Style", 240, 1)];
+        tracks[0].artist.name = "Taylor".into();
+        tracks[1].artist.name = "Swift".into();
+        refine_display_with_query(&mut tracks, "Taylor Swift");
+        retain_display_singer_matches(&mut tracks, "Taylor Swift");
+        assert_eq!(tracks.len(), 2);
+        assert_eq!(tracks[0].artist.name, "Taylor Swift");
+        assert_eq!(tracks[1].artist.name, "Taylor Swift");
+
+        let mut tracks = vec![track("After Hours", 240, 1)];
+        tracks[0].artist.name = "Weeknd".into();
+        retain_query_matches(
+            &mut vec![track("【Hi-Res】After Hours - The Weeknd", 240, 1)],
+            "The Weeknd",
+        );
+        refine_display_with_query(&mut tracks, "The Weeknd");
+        retain_display_singer_matches(&mut tracks, "The Weeknd");
+        retain_display_song_matches(&mut tracks, "The Weeknd");
+        assert_eq!(tracks.len(), 1);
+        assert_eq!(tracks[0].artist.name, "The Weeknd");
+
+        let mut tracks = vec![track("Hello", 240, 1), track("Someone Like You", 240, 1)];
+        tracks[0].artist.name = "Adele".into();
+        tracks[1].artist.name = "Adele".into();
+        retain_display_song_matches(&mut tracks, "Adele Hello");
+        assert_eq!(tracks.len(), 1);
+        assert_eq!(tracks[0].title, "Hello");
+
+        let mut tracks = vec![
+            track("真假阿呆 阿黛尔 小品", 240, 1),
+            track("Hello", 240, 1),
+            track("中英", 240, 1),
+            track("live show", 240, 1),
+        ];
+        retain_song_like_raw_tracks(&mut tracks);
+        retain_song_like_tracks(&mut tracks);
+        assert_eq!(tracks.len(), 1);
+        assert_eq!(tracks[0].title, "Hello");
+
+        let mut tracks = vec![track("Love Story", 240, 1)];
+        tracks[0].artist.name = "taylor swift".into();
+        refine_display_with_query(&mut tracks, "Taylor Swift Love Story");
+        assert_eq!(tracks[0].artist.name, "Taylor Swift");
+
+        let parsed = parse_song_display("Imagine Dragons - Shots 中英字幕", "音乐台");
+        assert_eq!(parsed.title, "Shots");
+        assert_eq!(parsed.artist, "Imagine Dragons");
+
+        let parsed = parse_song_display("don't ed sheeran (无消音) 黄老板", "音乐台");
+        assert_eq!(parsed.title.to_ascii_lowercase(), "don't");
+
+        let parsed = parse_song_display("Beyoncé - Halo", "音乐台");
+        assert_eq!(parsed.title, "Halo");
+        assert_eq!(parsed.artist, "Beyonce");
+
+        let parsed = parse_song_display("Beyoncé Halo", "音乐台");
+        assert_ne!(parsed.title, "Beyonc");
+        let parsed = parse_song_display("Beyoncé", "音乐台");
+        assert_ne!(parsed.title, "Beyonc");
+        let parsed = parse_song_display("Halo Beyoncé", "音乐台");
+        assert_ne!(parsed.title, "Beyonc");
+
+        let parsed = parse_song_display("Adele - Hello One Night Only", "音乐台");
+        assert_eq!(parsed.title, "Hello");
+        assert_eq!(parsed.artist, "Adele");
+
+        let parsed = parse_song_display("Linkin Park - In the End - Hybrid Theory", "音乐台");
+        assert_eq!(parsed.title, "In the End");
+        assert_eq!(parsed.artist, "Linkin Park");
+
+        let parsed = parse_song_display("Coldplay YellowHi", "音乐台");
+        assert_eq!(parsed.title, "Yellow");
+
+        let parsed = parse_song_display("ROSÉ & Bruno Mars - APT.", "音乐台");
+        assert_eq!(parsed.title, "APT");
+        assert_eq!(parsed.artist, "ROSÉ & Bruno Mars");
+
+        let mut tracks = vec![
+            track("Hong Kong", 240, 1),
+            track("Hello", 240, 1),
+            track("🌈", 240, 1),
+            track("The", 240, 1),
+        ];
+        retain_song_like_tracks(&mut tracks);
+        assert_eq!(tracks.len(), 1);
+        assert_eq!(tracks[0].title, "Hello");
+
+        let mut tracks = vec![
+            track("Coldplay Uptown Funk", 240, 1),
+            track("Coldplay Yellow", 240, 1),
+        ];
+        retain_original_song_owner_matches(&mut tracks, "Coldplay");
+        assert_eq!(tracks.len(), 1);
+        assert_eq!(tracks[0].title, "Coldplay Yellow");
+
+        let mut tracks = vec![track("bored", 240, 1)];
+        tracks[0].artist.name = "碧梨种植园".into();
+        refine_display_with_query(&mut tracks, "碧梨");
+        assert_eq!(tracks[0].artist.name, "Billie Eilish");
     }
 }
