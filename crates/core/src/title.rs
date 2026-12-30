@@ -238,6 +238,11 @@ const KNOWN_SONG_OWNERS: &[(&str, &str)] = &[
     ("don't look back in anger", "Oasis"),
     ("hips don't lie", "Shakira"),
     ("hips don’t lie", "Shakira"),
+    ("never enough", "Loren Allred"),
+    ("fast love", "George Michael"),
+    ("心雨", "毛宁"),
+    ("there's nothing holding me back", "Shawn Mendes"),
+    ("there’s nothing holding me back", "Shawn Mendes"),
 ];
 
 const COMPOUND_SURNAMES: &[&str] = &[
@@ -286,6 +291,7 @@ const SINGER_ALIASES: &[&[&str]] = &[
     &["beyond"],
     &["tank"],
     &["a-lin", "alin"],
+    &["蔡依林", "jolin", "jolin tsai"],
 ];
 
 /// Mainstream English singers and the aliases Bilibili uploads actually use.
@@ -445,6 +451,7 @@ pub fn parse_song_display(raw_title: &str, artist_hint: &str) -> SongDisplay {
         if !stripped.is_empty() && stripped != title {
             title = stripped;
         }
+        title = clean_english_display_title(&title);
     }
     if let Some(swapped) = swap_english_song_and_singer(&title, &artist) {
         title = swapped.0;
@@ -584,7 +591,8 @@ pub fn retain_song_like_raw_tracks(tracks: &mut Vec<Track>) {
             "侧拍", "小提琴", "violin", "萨拉萨蒂", "bootleg", "pop mix", "remix",
             "熟肉", "硬广", "格莱美", "劲歌热舞", "fanmade", "visualiser",
             "closed captioned", "slowed", "reverb", "mashup", "prores",
-            "发布新歌", "欧美风",
+            "发布新歌", "欧美风", "混搭", "收藏向", "新装备", "新专", "vlog",
+            "暴力演绎", "大妈",
         ]
         .iter()
         .any(|word| track.title.contains(word) || lower.contains(word))
@@ -811,7 +819,34 @@ fn is_display_song_like(track: &Track) -> bool {
             | "最喜欢的版本" | "好听到哭" | "高音公主" | "极致" | "欧美风音乐"
             | "早年劲歌热舞表演" | "辣妹舞曲" | "情人节首播" | "中文" | "组"
             | "黄氏铁手" | "这辈子都不可能" | "同类之鸟" | "音源"
+            | "Hosea" | "hosea" | "圣徒" | "回声" | "新装备" | "新专最佳"
+            | "高 收藏向" | "收藏向" | "神级混搭" | "混搭" | "phonephone"
+            | "张兵男孩" | "CCTV" | "cctv" | "Spotify" | "spotify"
+            | "Apple Music" | "apple music" | "Born" | "MEDLEY" | "medley"
     ) {
+        return false;
+    }
+    if title.contains("收藏向")
+        || title.contains("混搭")
+        || title.contains("新装备")
+        || title.contains("新专")
+        || title.contains("暴力演绎")
+        || title.contains("大妈")
+        || title.to_ascii_lowercase().contains("vlog")
+        || title.to_ascii_lowercase().contains("spotify")
+        || title.to_ascii_lowercase().contains("freestyle")
+        || title.eq_ignore_ascii_case("apple music")
+        || title.starts_with('\'')
+        || title.starts_with('’')
+        || title.to_ascii_lowercase().ends_with(" the")
+        || title.contains("节奏小球")
+        || title.contains("萨克斯")
+        || title.contains("马丁吉他")
+        || title.contains('谱')
+        || title.to_ascii_lowercase().ends_with("version")
+        || title.to_ascii_lowercase().contains("prd by")
+        || title.to_ascii_lowercase().starts_with("x ")
+    {
         return false;
     }
     if is_english_leftover_title(title) {
@@ -963,6 +998,57 @@ pub fn retain_search_durations(tracks: &mut Vec<Track>) {
         };
         track.duration_secs * 5 >= median * 3 && track.duration_secs * 5 <= median * 8
     });
+}
+
+/// Keep the first upload of the same cleaned song, singer, and live flag.
+pub fn dedupe_display_songs(tracks: &mut Vec<Track>) {
+    let mut seen = std::collections::HashSet::new();
+    tracks.retain(|track| seen.insert(display_song_key(track)));
+}
+
+fn display_song_key(track: &Track) -> String {
+    let live = track.title.ends_with(" Live");
+    let compact: String = fold_zh(display_title_core(&track.title))
+        .to_lowercase()
+        .chars()
+        .filter(|ch| ch.is_alphanumeric())
+        .collect();
+    let artist = fold_zh(&track.artist.name).to_lowercase();
+    format!("{compact}|{artist}|{live}")
+}
+
+/// For a signature song, drop extra singer names that are not the owner or a featured partner.
+pub fn rewrite_known_owner_artist(tracks: &mut [Track]) {
+    for track in tracks.iter_mut() {
+        if !track.artist.name.contains('&') && !track.artist.name.contains('＆') {
+            continue;
+        }
+        let Some(owner) = known_song_owner(display_title_core(&track.title)) else {
+            continue;
+        };
+        let artist = fold_zh(&track.artist.name).to_lowercase();
+        let mut names = vec![owner.to_string()];
+        for partner in featured_partners(display_title_core(&track.title)) {
+            let folded = fold_zh(partner).to_lowercase();
+            if artist.contains(&folded) || english_hay_has_singer(&artist, partner) {
+                names.push((*partner).to_string());
+            }
+        }
+        track.artist.name = names.join(" & ");
+    }
+}
+
+fn featured_partners(song: &str) -> &'static [&'static str] {
+    match fold_zh(song).to_lowercase().as_str() {
+        "给我一首歌的时间" => &["蔡依林"],
+        "die with a smile" => &["Bruno Mars"],
+        "love the way you lie" => &["Rihanna"],
+        "apt" => &["ROSÉ"],
+        "something just like this" => &["The Chainsmokers"],
+        "my universe" => &["BTS"],
+        "uptown funk" => &["Mark Ronson"],
+        _ => &[],
+    }
 }
 
 /// Drop singer-only search hits whose cleaned title is just the artist name.
@@ -2130,17 +2216,7 @@ fn song_owner_allows(song: &str, owner: &str, singer: &str, raw_title: &str) -> 
     {
         return true;
     }
-    let folded_song = fold_zh(song).to_lowercase();
-    let featured = match folded_song.as_str() {
-        "给我一首歌的时间" => &["蔡依林"][..],
-        "die with a smile" => &["Bruno Mars"][..],
-        "love the way you lie" => &["Rihanna"][..],
-        "apt" => &["ROSÉ"][..],
-        "something just like this" => &["The Chainsmokers"][..],
-        "my universe" => &["BTS"][..],
-        "uptown funk" => &["Mark Ronson"][..],
-        _ => &[][..],
-    };
+    let featured = featured_partners(song);
     if featured.iter().any(|name| {
         names_match(singer, name)
             || known_english_singer(singer).is_some_and(|known| names_match(known, name))
@@ -2552,6 +2628,7 @@ const ENGLISH_TITLE_TAILS: &[&str] = &[
     " epic orchestra",
     " prores",
     " video mashup",
+    " with",
     " brzy songs",
     " 英文歌词",
     " 英文",
@@ -2609,9 +2686,9 @@ fn is_english_leftover_title(title: &str) -> bool {
     if title.contains(" & ") || title.contains('&') && !title.eq_ignore_ascii_case("s&m") {
         let parts: Vec<&str> = title.split('&').map(str::trim).filter(|part| !part.is_empty()).collect();
         if parts.len() >= 2
-            && parts
-                .iter()
-                .all(|part| part.chars().count() >= 8 || part.contains(' '))
+            && parts.iter().all(|part| {
+                part.chars().count() >= 4 || part.contains(' ')
+            })
         {
             return true;
         }
@@ -3572,5 +3649,42 @@ mod tests {
         tracks[0].artist.name = "碧梨种植园".into();
         refine_display_with_query(&mut tracks, "碧梨");
         assert_eq!(tracks[0].artist.name, "Billie Eilish");
+
+        let mut tracks = vec![
+            track("Hosea", 240, 1),
+            track("新装备", 240, 1),
+            track("新专最佳", 240, 1),
+            track("回声", 240, 1),
+            track("高 收藏向", 240, 1),
+            track("神级混搭", 240, 1),
+            track("晴天", 240, 1),
+        ];
+        retain_song_like_tracks(&mut tracks);
+        assert_eq!(tracks.len(), 1);
+        assert_eq!(tracks[0].title, "晴天");
+
+        let parsed = parse_song_display("Taylor Swift - Cannonball with Justin Bieber", "音乐台");
+        assert_eq!(parsed.title, "Cannonball");
+
+        let mut tracks = vec![track("Poker Face", 240, 1), track("给我一首歌的时间", 240, 1)];
+        tracks[0].artist.name = "Adele & Lady Gaga".into();
+        tracks[1].artist.name = "周杰伦 & 蔡依林".into();
+        rewrite_known_owner_artist(&mut tracks);
+        assert_eq!(tracks[0].artist.name, "Lady Gaga");
+        assert_eq!(tracks[1].artist.name, "周杰伦 & 蔡依林");
+
+        let mut tracks = vec![
+            track("Love Story", 240, 1),
+            track("love story", 240, 1),
+            track("Love Story Live", 240, 1),
+            track("Style", 240, 1),
+        ];
+        for item in &mut tracks {
+            item.artist.name = "Taylor Swift".into();
+        }
+        tracks[1].id.bvid = "BV1dup".into();
+        dedupe_display_songs(&mut tracks);
+        let titles: Vec<_> = tracks.iter().map(|item| item.title.as_str()).collect();
+        assert_eq!(titles, vec!["Love Story", "Love Story Live", "Style"]);
     }
 }

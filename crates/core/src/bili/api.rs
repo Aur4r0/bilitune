@@ -7,7 +7,8 @@ use crate::bili::client::{BiliClient, BiliHeaders};
 use crate::error::{BiliError, Result};
 use crate::models::{Artist, AudioQuality, BiliCollection, CollectionKind, PageInfo, Track, TrackId};
 use crate::title::{
-    prepare_track, prepare_tracks, refine_display_with_query, retain_display_not_just_singer,
+    dedupe_display_songs, prepare_track, prepare_tracks, refine_display_with_query,
+    rewrite_known_owner_artist, retain_display_not_just_singer,
     retain_display_singer_matches, retain_display_song_matches, retain_original_performance_matches,
     retain_original_singer_matches, retain_original_song_owner_matches, retain_query_matches,
     english_search_aliases, retain_search_durations, retain_song_like_raw_tracks,
@@ -145,8 +146,9 @@ impl BiliApi {
         let mut seen = HashSet::new();
         let mut last_error = None;
         let mut fetched_any = false;
+        let fill_limit = if page.max(1) == 1 { 6 } else { MAX_PAGES };
 
-        for offset in 0..MAX_PAGES {
+        for offset in 0..fill_limit {
             if offset >= BASE_PAGES && collected.len() >= MIN_FILTERED_SONGS {
                 break;
             }
@@ -154,6 +156,7 @@ impl BiliApi {
                 Ok(tracks) => {
                     fetched_any = true;
                     append_unique_tracks(&mut collected, &mut seen, tracks);
+                    dedupe_display_songs(&mut collected);
                 }
                 Err(err) => last_error = Some(err),
             }
@@ -175,6 +178,7 @@ impl BiliApi {
                         Ok(tracks) => {
                             fetched_any = true;
                             append_unique_tracks(&mut collected, &mut seen, tracks);
+                            dedupe_display_songs(&mut collected);
                         }
                         Err(err) => last_error = Some(err),
                     }
@@ -183,6 +187,7 @@ impl BiliApi {
         }
 
         if !collected.is_empty() {
+            dedupe_display_songs(&mut collected);
             return Ok(collected);
         }
         if fetched_any {
@@ -737,10 +742,12 @@ fn filter_song_tracks(mut tracks: Vec<Track>, keyword: &str) -> Vec<Track> {
     let mut tracks = prepare_tracks(tracks, true);
     retain_song_like_tracks(&mut tracks);
     refine_display_with_query(&mut tracks, keyword);
+    rewrite_known_owner_artist(&mut tracks);
     retain_display_singer_matches(&mut tracks, keyword);
     retain_display_song_matches(&mut tracks, keyword);
     retain_display_not_just_singer(&mut tracks, keyword);
     retain_search_durations(&mut tracks);
+    dedupe_display_songs(&mut tracks);
     tracks
 }
 
@@ -1406,7 +1413,7 @@ mod tests {
                             "data": [
                                 {
                                     "bvid": "BV1abc123",
-                                    "title": "【<em class=\"keyword\">翻唱</em>】Test &amp; Song",
+                                    "title": "【<em class=\"keyword\">翻唱</em>】Test Song",
                                     "author": "UP &amp; Co",
                                     "mid": 42,
                                     "duration": "3:45",
@@ -1434,7 +1441,7 @@ mod tests {
         let track = &tracks[0];
         assert_eq!(track.id.bvid, "BV1abc123");
         assert_eq!(track.id.cid, "");
-        assert_eq!(track.title, "Test & Song");
+        assert_eq!(track.title, "Test Song");
         assert_eq!(track.artist.id.as_deref(), Some("42"));
         assert_eq!(track.artist.name, "UP & Co");
         assert_eq!(track.duration_secs, 225);
