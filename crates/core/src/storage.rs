@@ -9,6 +9,7 @@ use crate::models::{
     AnnualTag, BiliCollection, ListeningRankEntry, ListeningStats, PlayMode, Playlist,
     QueueSnapshot, Track,
 };
+use crate::title::apply_song_display;
 
 pub const LIKED_PLAYLIST_ID: i64 = 1;
 const BUILTIN_LIKED_NAME: &str = "我喜欢的";
@@ -1088,8 +1089,10 @@ fn encode_track(track: &Track) -> Result<String> {
 }
 
 fn decode_track(raw: &str) -> Result<Track> {
-    serde_json::from_str(raw)
-        .map_err(|err| BiliError::Internal(format!("failed to deserialize track: {err}")))
+    let mut track: Track = serde_json::from_str(raw)
+        .map_err(|err| BiliError::Internal(format!("failed to deserialize track: {err}")))?;
+    apply_song_display(&mut track);
+    Ok(track)
 }
 
 fn play_mode_to_str(mode: PlayMode) -> &'static str {

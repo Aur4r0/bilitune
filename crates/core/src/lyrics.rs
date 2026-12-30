@@ -401,7 +401,11 @@ impl LyricsService {
             return Ok(None);
         }
 
-        let (clean_title, clean_artist) = clean_music_title(&track.title, &track.artist.name);
+        let lyric_title = track
+            .title
+            .strip_suffix(" Live")
+            .unwrap_or(track.title.as_str());
+        let (clean_title, clean_artist) = clean_music_title(lyric_title, &track.artist.name);
 
         let found = if let Some(doc) = self.fetch_netease(&clean_title, &clean_artist).await {
             Some(doc)
