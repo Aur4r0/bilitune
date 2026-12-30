@@ -6,7 +6,11 @@ use serde_json::{Map, Value};
 use crate::bili::client::{BiliClient, BiliHeaders};
 use crate::error::{BiliError, Result};
 use crate::models::{Artist, AudioQuality, BiliCollection, CollectionKind, PageInfo, Track, TrackId};
-use crate::title::{prepare_track, prepare_tracks, retain_query_matches, retain_song_like_tracks};
+use crate::title::{
+    prepare_track, prepare_tracks, refine_display_with_query, retain_display_not_just_singer,
+    retain_display_singer_matches, retain_display_song_matches, retain_query_matches,
+    retain_search_durations, retain_song_like_raw_tracks, retain_song_like_tracks,
+};
 
 pub const QUALITY_K64: u32 = 30216;
 pub const QUALITY_K132: u32 = 30232;
@@ -106,10 +110,16 @@ impl BiliApi {
                 let mut tracks = parse_search_tracks(&data);
                 if drop_compilations {
                     retain_query_matches(&mut tracks, trimmed);
+                    retain_song_like_raw_tracks(&mut tracks);
                 }
                 let mut tracks = prepare_tracks(tracks, drop_compilations);
                 if drop_compilations {
                     retain_song_like_tracks(&mut tracks);
+                    refine_display_with_query(&mut tracks, trimmed);
+                    retain_display_singer_matches(&mut tracks, trimmed);
+                    retain_display_song_matches(&mut tracks, trimmed);
+                    retain_display_not_just_singer(&mut tracks, trimmed);
+                    retain_search_durations(&mut tracks);
                 }
                 if !tracks.is_empty() {
                     return Ok(tracks);
@@ -129,10 +139,16 @@ impl BiliApi {
         let mut tracks = parse_search_tracks(&data);
         if drop_compilations {
             retain_query_matches(&mut tracks, trimmed);
+            retain_song_like_raw_tracks(&mut tracks);
         }
         let mut tracks = prepare_tracks(tracks, drop_compilations);
         if drop_compilations {
             retain_song_like_tracks(&mut tracks);
+            refine_display_with_query(&mut tracks, trimmed);
+            retain_display_singer_matches(&mut tracks, trimmed);
+            retain_display_song_matches(&mut tracks, trimmed);
+            retain_display_not_just_singer(&mut tracks, trimmed);
+            retain_search_durations(&mut tracks);
         }
         Ok(tracks)
     }

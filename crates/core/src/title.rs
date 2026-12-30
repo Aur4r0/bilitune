@@ -16,6 +16,9 @@ const COMPILATION_KEYWORDS: &[&str] = &[
     "百首",
     "全收录",
     "一次看过瘾",
+    "精选",
+    "合辑",
+    "混剪",
 ];
 
 const LIVE_MARKERS: &[&str] = &["现场", "演唱会", "音乐会", "大合唱"];
@@ -66,6 +69,34 @@ const TITLE_NOISE: &[&str] = &[
     "无与伦比",
     "大合唱",
     "ktv",
+    "动态鼓谱",
+    "鼓谱",
+    "琴谱",
+    "字幕",
+    "繁体",
+    "无水印",
+    "超清",
+    "画质",
+    "收藏级",
+    "伴奏版",
+    "高清",
+    "hi",
+    "res",
+    "加速版",
+    "加速",
+    "抖音",
+    "卡拉ok",
+    "karaoke",
+    "字幕版",
+    "dj版",
+    "dj",
+    "贝斯谱",
+    "吉他谱",
+    "钢琴谱",
+    "简谱",
+    "视频背景",
+    "特别版",
+    "简体",
 ];
 
 const ARTIST_JUNK: &[&str] = &[
@@ -98,6 +129,8 @@ const ARTIST_JUNK: &[&str] = &[
     "音乐地砖",
     "像素",
     "日常",
+    "dj",
+    "排版",
 ];
 
 /// Common Chinese surnames used to judge 2-3 character singer names.
@@ -148,11 +181,15 @@ pub fn parse_song_display(raw_title: &str, artist_hint: &str) -> SongDisplay {
         parsed
     } else if let Some(parsed) = parse_bracket_artist_title(&raw, hint) {
         parsed
+    } else if let Some(parsed) = parse_bracket_song_title(&raw, hint) {
+        parsed
     } else {
         let working = strip_bracket_tags(&strip_event_brackets(&raw));
         if let Some(parsed) = parse_dash_title(&working, hint) {
             parsed
         } else if let Some(parsed) = parse_leading_artist(&working, hint) {
+            parsed
+        } else if let Some(parsed) = parse_embedded_singer_title(&working, hint) {
             parsed
         } else {
             (strip_title_noise(&working), hint.to_string())
@@ -167,7 +204,9 @@ pub fn parse_song_display(raw_title: &str, artist_hint: &str) -> SongDisplay {
         title = raw.clone();
     }
 
-    artist = refine_artist(&artist);
+    if !names_match(&artist, hint) {
+        artist = refine_artist(&artist);
+    }
     if !looks_like_singer(&artist) {
         let event_artist = artist_from_event_brackets(&raw);
         artist = if looks_like_singer(&event_artist) {
@@ -180,16 +219,19 @@ pub fn parse_song_display(raw_title: &str, artist_hint: &str) -> SongDisplay {
         artist = hint.to_string();
     }
 
+    title = strip_title_noise(&title);
     title = collapse_ws(&title)
-        .trim_matches(|ch| matches!(ch, '【' | '】' | '[' | ']' | '「' | '」'))
+        .trim_matches(|ch| matches!(ch, '【' | '】' | '[' | ']' | '「' | '」' | '～' | '~'))
         .to_string();
     artist = collapse_ws(&artist)
         .trim_matches(|ch| matches!(ch, '【' | '】' | '[' | ']' | '「' | '」' | '丨' | '|'))
         .to_string();
-    if let Some(extracted) = extract_singer(&artist) {
-        artist = extracted;
+    if !names_match(&artist, hint) {
+        if let Some(extracted) = extract_singer(&artist) {
+            artist = extracted;
+        }
     }
-    if !looks_like_singer(&artist) {
+    if !looks_like_singer(&artist) && !names_match(&artist, hint) {
         artist = hint.to_string();
     }
     if is_live && !title.to_ascii_lowercase().ends_with(" live") {
@@ -259,6 +301,32 @@ pub fn retain_query_matches(tracks: &mut Vec<Track>, keyword: &str) {
     tracks.retain(|track| track_matches_tokens(track, &tokens));
 }
 
+/// After display cleaning, keep hits whose singer still matches the queried artist.
+pub fn retain_display_singer_matches(tracks: &mut Vec<Track>, keyword: &str) {
+    let (singers, _) = query_roles(keyword);
+    if singers.is_empty() {
+        return;
+    }
+    tracks.retain(|track| {
+        let hay = format!("{} {}", track.title, track.artist.name).to_lowercase();
+        singers.iter().any(|singer| hay.contains(singer))
+    });
+}
+
+/// Drop search hits whose raw title looks like a tutorial, score, or clickbait.
+pub fn retain_song_like_raw_tracks(tracks: &mut Vec<Track>) {
+    tracks.retain(|track| {
+        let lower = track.title.to_ascii_lowercase();
+        ![
+            "直播", "教程", "教学", "入门", "鼓谱", "琴谱", "弹唱", "幕后", "音高", "指弹",
+            "加速", "抖音", "karaoke", "卡拉ok", "卡拉OK", "贝斯谱", "吉他谱", "钢琴谱",
+            "简谱", "光遇", "reaction", "混剪", "买断谱", "sky studio",
+        ]
+        .iter()
+        .any(|word| track.title.contains(word) || lower.contains(word))
+    });
+}
+
 /// Drop search hits whose cleaned title still looks like a sentence or tutorial.
 pub fn retain_song_like_tracks(tracks: &mut Vec<Track>) {
     tracks.retain(is_display_song_like);
@@ -273,10 +341,12 @@ fn is_display_song_like(track: &Track) -> bool {
     if title.is_empty() {
         return false;
     }
-    if title
-        .chars()
-        .any(|ch| matches!(ch, '！' | '!' | '？' | '?' | '，' | ',' | '。'))
-    {
+    if title.chars().any(|ch| {
+        matches!(
+            ch,
+            '！' | '!' | '？' | '?' | '，' | ',' | '。' | '～' | '~'
+        )
+    }) {
         return false;
     }
     if title.chars().count() > 16 {
@@ -285,10 +355,170 @@ fn is_display_song_like(track: &Track) -> bool {
     if title.chars().count() > 8 && title.contains('唱') {
         return false;
     }
+    if title.chars().any(|ch| ch.is_ascii_digit()) {
+        return false;
+    }
     let lower = title.to_ascii_lowercase();
-    !["直播", "教程", "教学", "入门"]
+    ![
+        "直播", "教程", "教学", "入门", "鼓谱", "琴谱", "弹唱", "幕后", "音高", "加速",
+        "抖音", "karaoke", "卡拉ok", "贝斯谱", "吉他谱", "钢琴谱", "简谱", "dj", "排版",
+        "考古", "舞美", "推介",
+    ]
+    .iter()
+    .any(|word| title.contains(word) || lower.contains(word))
+}
+
+/// After display cleaning, keep hits whose song token still appears as its own title.
+pub fn retain_display_song_matches(tracks: &mut Vec<Track>, keyword: &str) {
+    let (_, songs) = query_roles(keyword);
+    let songs: Vec<String> = songs
+        .into_iter()
+        .filter(|token| {
+            !TITLE_NOISE.iter().any(|noise| *noise == token)
+                && !COMPILATION_KEYWORDS.iter().any(|word| *word == token)
+        })
+        .collect();
+    if songs.is_empty() {
+        return;
+    }
+    tracks.retain(|track| {
+        songs
+            .iter()
+            .any(|song| title_has_independent_token(&track.title, song))
+    });
+}
+
+/// Use the search query to swap reversed song/singer and trim dirty artist suffixes.
+pub fn refine_display_with_query(tracks: &mut [Track], keyword: &str) {
+    let (singers, songs) = query_roles(keyword);
+
+    for track in tracks.iter_mut() {
+        let title_core = display_title_core(&track.title).to_lowercase();
+        let artist = track.artist.name.to_lowercase();
+        if singers.iter().any(|singer| title_core == *singer)
+            && songs.iter().any(|song| artist == *song)
+        {
+            let live = track.title.ends_with(" Live");
+            track.title = if live {
+                format!("{} Live", track.artist.name)
+            } else {
+                track.artist.name.clone()
+            };
+            track.artist.name = title_core;
+            if let Some(singer) = singers.iter().find(|singer| track.artist.name == **singer) {
+                track.artist.name = singer.clone();
+            }
+        }
+        if let Some(singer) = singers.iter().find(|singer| {
+            track.artist.name.to_lowercase().contains(singer.as_str())
+                && track.artist.name.to_lowercase() != **singer
+        }) {
+            track.artist.name = singer.clone();
+        }
+    }
+}
+
+/// Drop clips and duration outliers that are unlikely to be the same song.
+pub fn retain_search_durations(tracks: &mut Vec<Track>) {
+    const MIN_SONG_SECS: u64 = 90;
+    tracks.retain(|track| track.duration_secs == 0 || track.duration_secs >= MIN_SONG_SECS);
+
+    let mut groups: std::collections::HashMap<String, Vec<u64>> = std::collections::HashMap::new();
+    for track in tracks.iter() {
+        if track.duration_secs == 0 {
+            continue;
+        }
+        groups
+            .entry(display_title_core(&track.title).to_lowercase())
+            .or_default()
+            .push(track.duration_secs);
+    }
+    let medians: std::collections::HashMap<String, u64> = groups
+        .into_iter()
+        .filter(|(_, durations)| durations.len() >= 3)
+        .map(|(title, mut durations)| {
+            durations.sort_unstable();
+            (title, durations[durations.len() / 2])
+        })
+        .collect();
+    if medians.is_empty() {
+        return;
+    }
+    tracks.retain(|track| {
+        if track.duration_secs == 0 {
+            return true;
+        }
+        let Some(median) = medians.get(&display_title_core(&track.title).to_lowercase()) else {
+            return true;
+        };
+        track.duration_secs * 5 >= median * 3 && track.duration_secs * 5 <= median * 8
+    });
+}
+
+/// Drop singer-only search hits whose cleaned title is just the artist name.
+pub fn retain_display_not_just_singer(tracks: &mut Vec<Track>, keyword: &str) {
+    let (singers, _) = query_roles(keyword);
+    if singers.is_empty() {
+        return;
+    }
+    let (_, songs) = query_roles(keyword);
+    tracks.retain(|track| {
+        let title = display_title_core(&track.title).to_lowercase();
+        if singers.iter().any(|singer| title == *singer) {
+            return false;
+        }
+        if songs.is_empty() && singers.iter().any(|singer| title.contains(singer)) {
+            return false;
+        }
+        true
+    });
+}
+
+fn query_roles(keyword: &str) -> (Vec<String>, Vec<String>) {
+    let tokens = query_tokens(keyword);
+    let strong_singers: Vec<String> = tokens
         .iter()
-        .any(|word| title.contains(word) || lower.contains(word))
+        .filter(|token| is_strong_singer_token(token))
+        .cloned()
+        .collect();
+    if tokens.len() >= 2 && !strong_singers.is_empty() {
+        let songs = tokens
+            .into_iter()
+            .filter(|token| !strong_singers.iter().any(|singer| singer == token))
+            .collect();
+        return (strong_singers, songs);
+    }
+    let singers: Vec<String> = tokens
+        .iter()
+        .filter(|token| is_singer_token(token))
+        .cloned()
+        .collect();
+    let songs = tokens
+        .into_iter()
+        .filter(|token| !singers.iter().any(|singer| singer == token))
+        .collect();
+    (singers, songs)
+}
+
+fn is_strong_singer_token(token: &str) -> bool {
+    KNOWN_GROUPS.iter().any(|group| *group == token)
+        || KNOWN_SINGERS.iter().any(|singer| *singer == token)
+        || (token.chars().count() >= 3 && looks_like_chinese_singer(token))
+        || COMPOUND_SURNAMES
+            .iter()
+            .any(|surname| token.starts_with(surname) && token.chars().count() == 4)
+}
+
+fn is_singer_token(token: &str) -> bool {
+    is_strong_singer_token(token) || looks_like_singer(token)
+}
+
+fn display_title_core(title: &str) -> &str {
+    title.strip_suffix(" Live").unwrap_or(title).trim()
+}
+
+fn title_has_independent_token(title: &str, token: &str) -> bool {
+    display_title_core(title).eq_ignore_ascii_case(token)
 }
 
 pub fn is_live_title(title: &str) -> bool {
@@ -332,7 +562,12 @@ fn parse_book_title(text: &str, hint: &str) -> Option<(String, String)> {
     let rel_close = text[after_open..].find(close)?;
     let end = after_open + rel_close;
     let inner = text[after_open..end].trim();
-    if open == '「' && (is_live_title(inner) || inner.chars().any(|ch| ch.is_ascii_digit())) {
+    if open == '「'
+        && (is_live_title(inner)
+            || inner.chars().any(|ch| ch.is_ascii_digit())
+            || inner.chars().count() > 8
+            || inner.contains(' '))
+    {
         return None;
     }
     let title = strip_title_noise(inner);
@@ -383,6 +618,33 @@ fn parse_bracket_artist_title(text: &str, hint: &str) -> Option<(String, String)
     Some((title, artist.to_string()))
 }
 
+fn parse_bracket_song_title(text: &str, hint: &str) -> Option<(String, String)> {
+    let trimmed = text.trim();
+    let (song, rest) = if let Some(inner) = trimmed.strip_prefix('【').and_then(|s| s.split_once('】')) {
+        (inner.0.trim(), inner.1.trim())
+    } else if let Some(inner) = trimmed.strip_prefix('[').and_then(|s| s.split_once(']')) {
+        (inner.0.trim(), inner.1.trim())
+    } else {
+        return None;
+    };
+    if song.is_empty()
+        || song.chars().count() > 8
+        || !song.chars().all(is_cjk)
+        || looks_like_singer(song)
+        || is_artist_junk(song)
+    {
+        return None;
+    }
+    let title = strip_title_noise(song);
+    if title.is_empty() {
+        return None;
+    }
+    let artist = extract_singer_from(rest, true)
+        .or_else(|| extract_singer_from(hint, true))
+        .unwrap_or_else(|| hint.to_string());
+    Some((title, artist))
+}
+
 fn strip_event_brackets(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let chars: Vec<char> = text.chars().collect();
@@ -391,7 +653,11 @@ fn strip_event_brackets(text: &str) -> String {
         if chars[i] == '「' {
             if let Some(end) = chars[i + 1..].iter().position(|&c| c == '」') {
                 let inner: String = chars[i + 1..i + 1 + end].iter().collect();
-                if is_live_title(&inner) || inner.chars().any(|ch| ch.is_ascii_digit()) {
+                if is_live_title(&inner)
+                    || inner.chars().any(|ch| ch.is_ascii_digit())
+                    || inner.chars().count() > 8
+                    || inner.contains(' ')
+                {
                     if !out.ends_with(' ') && !out.is_empty() {
                         out.push(' ');
                     }
@@ -414,10 +680,95 @@ fn parse_leading_artist(text: &str, hint: &str) -> Option<(String, String)> {
     if rest.is_empty() {
         return None;
     }
+    if first.chars().all(is_cjk)
+        && rest.chars().all(is_cjk)
+        && looks_like_singer(&rest)
+        && looks_like_singer(first)
+        && rest.chars().count() > first.chars().count()
+    {
+        return Some((first.to_string(), rest));
+    }
     if looks_like_singer(first) && (names_match(first, hint) || first.chars().all(is_cjk)) {
         return Some((rest, first.to_string()));
     }
     None
+}
+
+fn parse_embedded_singer_title(text: &str, hint: &str) -> Option<(String, String)> {
+    let cleaned = strip_title_noise(&strip_bracket_tags(text));
+    if cleaned.is_empty() {
+        return None;
+    }
+
+    if let Some(singer) = extract_singer_from(&cleaned, true).filter(|name| {
+        looks_like_chinese_singer(name)
+            || KNOWN_GROUPS.iter().any(|group| group == name)
+            || KNOWN_SINGERS.iter().any(|known| known == name)
+    }) {
+        let title = strip_title_noise(&cleaned.replace(&singer, " "));
+        if !title.is_empty() && title != cleaned && title.chars().count() <= 12 {
+            return Some((pick_song_token(&title), singer));
+        }
+    }
+
+    if let Some(singer) = leading_singer(&cleaned)
+        .or_else(|| trailing_singer(&cleaned))
+        .or_else(|| find_singer_in_text(&cleaned))
+    {
+        let title = strip_title_noise(&cleaned.replacen(&singer, " ", 1));
+        if !title.is_empty() {
+            return Some((pick_song_token(&title), singer));
+        }
+    }
+
+    let _ = hint;
+    None
+}
+
+fn pick_song_token(text: &str) -> String {
+    let tokens: Vec<&str> = text.split_whitespace().collect();
+    let mut candidates: Vec<&str> = tokens
+        .iter()
+        .copied()
+        .filter(|token| {
+            let chars = token.chars().count();
+            (1..=8).contains(&chars)
+                && token.chars().all(is_cjk)
+                && !looks_like_singer(token)
+                && !is_artist_junk(token)
+        })
+        .collect();
+    candidates.sort_by_key(|token| token.chars().count());
+    candidates.first().copied().unwrap_or(text).to_string()
+}
+
+fn find_singer_in_text(text: &str) -> Option<String> {
+    let mut run = String::new();
+    let mut found = None;
+    let flush = |run: &mut String, found: &mut Option<String>| {
+        if run.is_empty() {
+            return;
+        }
+        if looks_like_singer(run)
+            || KNOWN_GROUPS.iter().any(|group| group == run)
+            || KNOWN_SINGERS.iter().any(|singer| singer == run)
+        {
+            *found = Some(run.clone());
+        }
+        run.clear();
+    };
+    for ch in text.chars() {
+        if is_cjk(ch) {
+            run.push(ch);
+        } else {
+            flush(&mut run, &mut found);
+            if found.is_some() && looks_like_singer(found.as_deref().unwrap_or("")) {
+                return found;
+            }
+        }
+    }
+    flush(&mut run, &mut found);
+    found.filter(|name| looks_like_singer(name))
 }
 
 fn parse_dash_title(text: &str, hint: &str) -> Option<(String, String)> {
@@ -456,6 +807,20 @@ fn parse_dash_title(text: &str, hint: &str) -> Option<(String, String)> {
         return Some((strip_title_noise(left_raw), right));
     }
     if left_singer && right_singer {
+        if names_match(&left, hint) {
+            return Some((strip_title_noise(right_raw), left));
+        }
+        if names_match(&right, hint) {
+            return Some((strip_title_noise(left_raw), right));
+        }
+        let left_len = left.chars().count();
+        let right_len = right.chars().count();
+        if left_len >= 3 && right_len <= 2 {
+            return Some((strip_title_noise(right_raw), left));
+        }
+        if right_len >= 3 && left_len <= 2 {
+            return Some((strip_title_noise(left_raw), right));
+        }
         let spaced = cleaned.contains(" - ") || cleaned.contains(" — ") || cleaned.contains(" – ");
         if spaced {
             return Some((strip_title_noise(right_raw), left));
@@ -545,6 +910,12 @@ fn looks_like_english_singer(text: &str) -> bool {
             | "for"
             | "in"
             | "on"
+            | "hi"
+            | "res"
+            | "music"
+            | "apple"
+            | "top"
+            | "studio"
     ) {
         return false;
     }
@@ -597,7 +968,7 @@ fn extract_singer(text: &str) -> Option<String> {
 
 fn extract_singer_from(text: &str, prefer_last: bool) -> Option<String> {
     let trimmed = collapse_ws(
-        &text
+        &strip_title_noise(text)
             .trim()
             .trim_matches(|ch: char| matches!(ch, '」' | '』' | '《' | '》' | '【' | '】')),
     );
@@ -646,7 +1017,7 @@ fn extract_singer_from(text: &str, prefer_last: bool) -> Option<String> {
     leading_singer(&trimmed).or_else(|| trailing_singer(&trimmed))
 }
 
-fn leading_singer(text: &str) -> Option<String> {
+fn leading_singer_prefix(text: &str) -> Option<String> {
     let chars: Vec<char> = text.chars().collect();
     for len in [3usize, 2, 4] {
         if chars.len() > len {
@@ -662,18 +1033,35 @@ fn leading_singer(text: &str) -> Option<String> {
     None
 }
 
+fn leading_singer(text: &str) -> Option<String> {
+    let chars: Vec<char> = text.chars().collect();
+    if chars.len() > 8 {
+        return None;
+    }
+    for len in [3usize, 2, 4] {
+        if chars.len() > len {
+            let name: String = chars[..len].iter().collect();
+            let rest: String = chars[len..].iter().collect();
+            if (looks_like_chinese_singer(&name)
+                || KNOWN_GROUPS.iter().any(|group| *group == name)
+                || KNOWN_SINGERS.iter().any(|singer| *singer == name))
+                && rest.chars().all(is_cjk)
+                && (1..=4).contains(&rest.chars().count())
+            {
+                return Some(name);
+            }
+        }
+    }
+    None
+}
+
 fn trailing_singer(text: &str) -> Option<String> {
     let chars: Vec<char> = text.chars().collect();
     if chars.len() < 3 {
         return None;
     }
-    let prefix_ends_at_boundary = |len: usize| {
-        chars
-            .get(chars.len() - len - 1)
-            .is_some_and(|ch| !is_cjk(*ch))
-    };
     for len in [3usize, 2, 4] {
-        if chars.len() > len && prefix_ends_at_boundary(len) {
+        if chars.len() > len {
             let name: String = chars[chars.len() - len..].iter().collect();
             if looks_like_chinese_singer(&name)
                 || KNOWN_SINGERS.iter().any(|singer| *singer == name)
@@ -699,7 +1087,8 @@ fn artist_from_event_brackets(text: &str) -> String {
             if let Some(end) = chars[i + 1..].iter().position(|&c| c == close) {
                 let inner: String = chars[i + 1..i + 1 + end].iter().collect();
                 if is_live_title(&inner) || inner.contains("演唱会") || inner.contains("音乐会") {
-                    if let Some(name) = extract_singer(&inner) {
+                    if let Some(name) = leading_singer_prefix(&inner).or_else(|| extract_singer(&inner))
+                    {
                         return name;
                     }
                 }
@@ -810,6 +1199,15 @@ fn strip_bracket_tags(text: &str) -> String {
         if let Some(close) = close {
             if let Some(end) = chars[i + 1..].iter().position(|&c| c == close) {
                 let inner: String = chars[i + 1..i + 1 + end].iter().collect();
+                if looks_like_singer(inner.trim()) {
+                    if !out.is_empty() && !out.ends_with(' ') {
+                        out.push(' ');
+                    }
+                    out.push_str(inner.trim());
+                    out.push(' ');
+                    i += end + 2;
+                    continue;
+                }
                 if !inner.contains('《') {
                     i += end + 2;
                     continue;
@@ -826,8 +1224,23 @@ fn clean_raw_title(raw: &str) -> String {
     raw.replace("<em class=\"keyword\">", "")
         .replace("</em>", "")
         .replace(['｜', '│', '丨', '|'], " ")
-        .trim()
-        .to_string()
+        .split_whitespace()
+        .filter_map(|token| {
+            if let Some(tag) = token.strip_prefix('#') {
+                if looks_like_singer(tag)
+                    || (tag.chars().all(is_cjk) && (1..=3).contains(&tag.chars().count()))
+                {
+                    Some(tag)
+                } else {
+                    None
+                }
+            } else {
+                Some(token)
+            }
+        })
+        .filter(|token| !token.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn has_compilation_keyword(title: &str) -> bool {
@@ -1054,6 +1467,49 @@ mod tests {
             ("telephone - 晴天 #梦田音乐", "Neco_R", "晴天", "telephone", false),
             ("童话-光良", "音乐台", "童话", "光良", false),
             ("王菲《红豆》", "搬运号", "红豆", "王菲", false),
+            (
+                "在百万豪装录音棚大声听陈奕迅《十年》【Hi-res】",
+                "JLRS-LeoFM",
+                "十年",
+                "陈奕迅",
+                false,
+            ),
+            (
+                "【Hi-Res无损】五月天-倔强「我和我最后的倔强 握紧双手绝对不放」动态歌词",
+                "索性自挂东南枝",
+                "倔强",
+                "五月天",
+                false,
+            ),
+            (
+                "【十年】陈奕迅KTV繁体字幕伴奏版无水印",
+                "花零无果",
+                "十年",
+                "陈奕迅",
+                false,
+            ),
+            (
+                "【4K60帧 超清修复】G.E.M.邓紫棋｜泡沫｜我是歌手【收藏级画质】",
+                "4k计划",
+                "泡沫",
+                "邓紫棋",
+                false,
+            ),
+            ("周杰伦晴天", "不想再进黑屋了", "晴天", "周杰伦", false),
+            (
+                "十年【陈奕迅】动态鼓谱",
+                "看哦爱随风原创鼓谱",
+                "十年",
+                "陈奕迅",
+                false,
+            ),
+            (
+                "Apple Music 2026年度TOP100，年冠为周杰伦《晴天》，连续八年登顶！",
+                "无损音乐合集",
+                "晴天",
+                "周杰伦",
+                false,
+            ),
         ];
         for (raw, hint, title, artist, live) in cases {
             let parsed = parse_song_display(raw, hint);
@@ -1120,6 +1576,7 @@ mod tests {
                 1,
             ),
             track("周杰伦在你耳边唱晴天", 271, 1),
+            track("十年动态鼓谱", 206, 1),
         ];
         retain_song_like_tracks(&mut tracks);
         assert_eq!(tracks.len(), 1);
@@ -1136,5 +1593,44 @@ mod tests {
         assert!(!looks_like_singer("现场"));
         assert!(!looks_like_singer("怅然若"));
         assert!(!looks_like_singer("从前从前有个人爱你很久"));
+    }
+
+    #[test]
+    fn parse_keeps_three_char_singer_ahead_of_two_char_song() {
+        let parsed = parse_song_display("林俊杰-江南", "音乐台");
+        assert_eq!(parsed.title, "江南");
+        assert_eq!(parsed.artist, "林俊杰");
+    }
+
+    #[test]
+    fn search_filters_keep_independent_song_title_and_typical_duration() {
+        let mut tracks = vec![
+            track("江南", 266, 1),
+            track("梦江南", 101, 1),
+            track("江南", 42, 1),
+            track("江南", 268, 1),
+            track("江南", 270, 1),
+            track("江南", 469, 1),
+        ];
+        for item in &mut tracks {
+            item.artist.name = "林俊杰".into();
+        }
+        tracks.push(track("江南 王者荣耀特別版", 259, 1));
+        tracks.last_mut().unwrap().artist.name = "林俊杰".into();
+        retain_display_song_matches(&mut tracks, "林俊杰 江南");
+        retain_search_durations(&mut tracks);
+        assert_eq!(tracks.len(), 3);
+        assert!(tracks.iter().all(|item| item.title == "江南"));
+        assert!(tracks.iter().all(|item| item.duration_secs >= 90));
+        assert!(tracks.iter().all(|item| item.duration_secs < 400));
+    }
+
+    #[test]
+    fn query_refine_swaps_reversed_song_and_singer() {
+        let mut tracks = vec![track("林俊杰", 266, 1)];
+        tracks[0].artist.name = "江南".into();
+        refine_display_with_query(&mut tracks, "林俊杰 江南");
+        assert_eq!(tracks[0].title, "江南");
+        assert_eq!(tracks[0].artist.name, "林俊杰");
     }
 }
