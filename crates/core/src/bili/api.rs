@@ -6,7 +6,7 @@ use serde_json::{Map, Value};
 use crate::bili::client::{BiliClient, BiliHeaders};
 use crate::error::{BiliError, Result};
 use crate::models::{Artist, AudioQuality, BiliCollection, CollectionKind, PageInfo, Track, TrackId};
-use crate::title::{prepare_track, prepare_tracks};
+use crate::title::{prepare_track, prepare_tracks, retain_query_matches, retain_song_like_tracks};
 
 pub const QUALITY_K64: u32 = 30216;
 pub const QUALITY_K132: u32 = 30232;
@@ -103,7 +103,14 @@ impl BiliApi {
             .await
         {
             if let Ok(data) = BiliClient::extract_data(json) {
-                let tracks = prepare_tracks(parse_search_tracks(&data), drop_compilations);
+                let mut tracks = parse_search_tracks(&data);
+                if drop_compilations {
+                    retain_query_matches(&mut tracks, trimmed);
+                }
+                let mut tracks = prepare_tracks(tracks, drop_compilations);
+                if drop_compilations {
+                    retain_song_like_tracks(&mut tracks);
+                }
                 if !tracks.is_empty() {
                     return Ok(tracks);
                 }
@@ -119,7 +126,15 @@ impl BiliApi {
             )
             .await?;
         let data = BiliClient::extract_data(json)?;
-        Ok(prepare_tracks(parse_search_tracks(&data), drop_compilations))
+        let mut tracks = parse_search_tracks(&data);
+        if drop_compilations {
+            retain_query_matches(&mut tracks, trimmed);
+        }
+        let mut tracks = prepare_tracks(tracks, drop_compilations);
+        if drop_compilations {
+            retain_song_like_tracks(&mut tracks);
+        }
+        Ok(tracks)
     }
 
     /// Fetch video metadata and all pages for multi-P selection via `/x/web-interface/view`.
