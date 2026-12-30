@@ -44,6 +44,9 @@ const TITLE_NOISE: &[&str] = &[
     "官方",
     "修复版",
     "修复",
+    "修復",
+    "蓝光",
+    "藍光",
     "歌词重制",
     "歌词版",
     "动态歌词",
@@ -135,7 +138,24 @@ const ARTIST_JUNK: &[&str] = &[
 
 /// Common Chinese surnames used to judge 2-3 character singer names.
 const COMMON_SURNAMES: &str = "\
-王李张刘陈杨黄赵周吴徐孙马朱胡郭何高林罗郑梁谢宋唐许韩冯邓曹彭曾肖田董袁潘于蒋蔡余杜叶程苏魏吕丁任沈姚卢姜崔钟谭陆汪范金石廖贾夏韦付方白邹孟熊秦邱江尹薛闫段雷侯龙史陶黎贺顾毛郝龚邵万钱严覃武戴莫孔向汤常温康施文牛樊葛邢安齐易乔伍庞颜倪庄聂章鲁岳翟殷詹申耿关兰焦俞左柳甘祝包宁尚符舒阮柯纪梅童凌毕单季裴霍涂成苗谷盛曲翁冉骆蓝路游辛靳管柴蒙鲍华喻祁蒲房滕屈饶解牟艾尤阳时穆农司卓古吉缪简车项连芦麦褚娄窦戚岑景党宫费卜冷晏席卫米柏宗瞿桂全佟应臧闵苟邬边卞姬师和仇栾隋商刁沙荣巫寇桑郎甄丛仲虞敖巩明佘池查麻苑迟邝那刀阿朴金张劉陳楊黃趙吳孫馬羅鄭謝許馮鄧蕭盧鍾譚陸萬錢嚴單於葉餘蘇閆薑顧龔聶魯嶽歐陽";
+王李张刘陈杨黄赵周吴徐孙马朱胡郭何高林罗郑梁谢宋唐许韩冯邓曹彭曾肖萧田董袁潘于蒋蔡余杜叶程苏魏吕丁任沈姚卢姜崔钟谭陆汪范金石廖贾夏韦付方白邹孟熊秦邱江尹薛闫段雷侯龙史陶黎贺顾毛郝龚邵万钱严覃武戴莫孔向汤常温康施文牛樊葛邢安齐易乔伍庞颜倪庄聂章鲁岳翟殷詹申耿关兰焦俞左柳甘祝包宁尚符舒阮柯纪梅童凌毕单季裴霍涂成苗谷盛曲翁冉骆蓝路游辛靳管柴蒙鲍华喻祁蒲房滕屈饶解牟艾尤阳时穆农司卓古吉缪简车项连芦麦褚娄窦戚岑景党宫费卜冷晏席卫米柏宗瞿桂全佟应臧闵苟邬边卞姬师和仇栾隋商刁沙荣巫寇桑郎甄丛仲虞敖巩明佘池查麻苑迟邝那刀阿朴金云张劉陳楊黃趙吳孫馬羅鄭謝許馮鄧蕭盧鍾譚陸萬錢嚴單於葉餘蘇閆薑顧龔聶魯嶽歐陽";
+
+const TRAD_TO_SIMP: &[(char, char)] = &[
+    ('劉', '刘'), ('陳', '陈'), ('張', '张'), ('華', '华'), ('蕭', '萧'), ('鄧', '邓'),
+    ('傑', '杰'), ('倫', '伦'), ('謙', '谦'), ('榮', '荣'), ('孫', '孙'), ('靜', '静'),
+    ('瑩', '莹'), ('蘇', '苏'), ('綠', '绿'), ('學', '学'), ('許', '许'), ('騰', '腾'),
+    ('楊', '杨'), ('國', '国'), ('後', '后'), ('與', '与'), ('為', '为'), ('無', '无'),
+    ('愛', '爱'), ('說', '说'), ('還', '还'), ('這', '这'), ('來', '来'), ('時', '时'),
+    ('會', '会'), ('對', '对'), ('開', '开'), ('關', '关'), ('東', '东'), ('樂', '乐'),
+    ('風', '风'), ('雲', '云'), ('龍', '龙'), ('萬', '万'), ('裡', '里'), ('裏', '里'),
+    ('臺', '台'), ('灣', '湾'), ('廣', '广'), ('東', '东'), ('門', '门'), ('們', '们'),
+];
+
+const PLACE_OR_EVENT_PREFIXES: &[&str] = &[
+    "西安", "香港", "台北", "北京", "上海", "广州", "深圳", "南京", "杭州", "成都",
+    "重庆", "武汉", "苏州", "澳门", "台湾", "巡回", "巡演", "演唱会", "现场", "世界",
+    "鸟巢", "红馆",
+];
 
 const COMPOUND_SURNAMES: &[&str] = &[
     "欧阳", "司马", "上官", "诸葛", "司徒", "夏侯", "东方", "皇甫", "尉迟", "公孙",
@@ -234,6 +254,11 @@ pub fn parse_song_display(raw_title: &str, artist_hint: &str) -> SongDisplay {
     if !looks_like_singer(&artist) && !names_match(&artist, hint) {
         artist = hint.to_string();
     }
+    if title.to_ascii_lowercase().ends_with("live") && !title.to_ascii_lowercase().ends_with(" live")
+    {
+        let cut = title.len() - 4;
+        title = format!("{} Live", title[..cut].trim());
+    }
     if is_live && !title.to_ascii_lowercase().ends_with(" live") {
         title = format!("{title} Live");
     }
@@ -268,6 +293,9 @@ pub fn is_compilation_track(track: &Track) -> bool {
         return true;
     }
     if count_book_titles(&track.title) >= 2 {
+        return true;
+    }
+    if track.title.contains('+') || track.title.contains('＋') {
         return true;
     }
     has_compilation_keyword(&track.title)
@@ -308,8 +336,10 @@ pub fn retain_display_singer_matches(tracks: &mut Vec<Track>, keyword: &str) {
         return;
     }
     tracks.retain(|track| {
-        let hay = format!("{} {}", track.title, track.artist.name).to_lowercase();
-        singers.iter().any(|singer| hay.contains(singer))
+        let hay = fold_zh(&format!("{} {}", track.title, track.artist.name)).to_lowercase();
+        singers
+            .iter()
+            .any(|singer| hay.contains(&fold_zh(singer).to_lowercase()))
     });
 }
 
@@ -321,7 +351,7 @@ pub fn retain_song_like_raw_tracks(tracks: &mut Vec<Track>) {
             "直播", "教程", "教学", "入门", "鼓谱", "琴谱", "弹唱", "幕后", "音高", "指弹",
             "加速", "抖音", "karaoke", "卡拉ok", "卡拉OK", "贝斯谱", "吉他谱", "钢琴谱",
             "简谱", "光遇", "reaction", "混剪", "买断谱", "sky studio", "钢琴课", "曲谱",
-            "乐评", "盘点",
+            "乐评", "盘点", "大碟", "上线", "锐评", "点评", "解析", "official",
         ]
         .iter()
         .any(|word| track.title.contains(word) || lower.contains(word))
@@ -357,6 +387,33 @@ fn is_display_song_like(track: &Track) -> bool {
         return false;
     }
     if title.chars().any(|ch| ch.is_ascii_digit()) {
+        return false;
+    }
+    if title.contains('+')
+        || title.contains('＋')
+        || title.contains('*')
+        || title.contains('［')
+        || title.contains('］')
+        || title.contains('：')
+        || title.contains(':')
+        || title.starts_with('的')
+        || title.contains("出演")
+        || title.contains("开场")
+        || title.contains("最好听")
+        || title.contains("完整")
+        || title.contains("官方版")
+        || title.to_ascii_lowercase().contains("official")
+        || title.contains("播放指數")
+        || title.contains("播放指数")
+    {
+        return false;
+    }
+    if matches!(
+        title,
+        "版" | "安" | "西安" | "香港" | "斥学员" | "纯净典藏版" | "惊艳演绎"
+            | "传点自己爱听的" | "非常好听的歌" | "冷门好歌" | "吉他独奏" | "SHEN"
+            | "和声放大" | "忘词" | "吃还是要吃一点的" | "要死就死在"
+    ) {
         return false;
     }
     let lower = title.to_ascii_lowercase();
@@ -411,8 +468,13 @@ pub fn refine_display_with_query(tracks: &mut [Track], keyword: &str) {
             }
         }
         if let Some(singer) = singers.iter().find(|singer| {
-            track.artist.name.to_lowercase().contains(singer.as_str())
-                && track.artist.name.to_lowercase() != **singer
+            let artist = fold_zh(&track.artist.name).to_lowercase();
+            let wanted = fold_zh(singer).to_lowercase();
+            artist.contains(&wanted) && artist != wanted
+        }) {
+            track.artist.name = singer.clone();
+        } else if let Some(singer) = singers.iter().find(|singer| {
+            fold_zh(&track.artist.name).eq_ignore_ascii_case(&fold_zh(singer))
         }) {
             track.artist.name = singer.clone();
         }
@@ -464,11 +526,18 @@ pub fn retain_display_not_just_singer(tracks: &mut Vec<Track>, keyword: &str) {
     }
     let (_, songs) = query_roles(keyword);
     tracks.retain(|track| {
-        let title = display_title_core(&track.title).to_lowercase();
-        if singers.iter().any(|singer| title == *singer) {
+        let title = fold_zh(display_title_core(&track.title)).to_lowercase();
+        if singers
+            .iter()
+            .any(|singer| title == fold_zh(singer).to_lowercase())
+        {
             return false;
         }
-        if songs.is_empty() && singers.iter().any(|singer| title.contains(singer)) {
+        if songs.is_empty()
+            && singers
+                .iter()
+                .any(|singer| title.contains(&fold_zh(singer).to_lowercase()))
+        {
             return false;
         }
         true
@@ -536,6 +605,7 @@ pub fn is_live_title(title: &str) -> bool {
 
     let lower = trimmed.to_ascii_lowercase();
     lower.ends_with(" live")
+        || (lower.ends_with("live") && !lower.ends_with("live album"))
         || lower.ends_with("-live")
         || lower.ends_with("—live")
         || lower.ends_with("(live)")
@@ -1048,6 +1118,7 @@ fn leading_singer(text: &str) -> Option<String> {
                 || KNOWN_SINGERS.iter().any(|singer| *singer == name))
                 && rest.chars().all(is_cjk)
                 && (1..=4).contains(&rest.chars().count())
+                && !longer_singer_eats_place(&name, &rest)
             {
                 return Some(name);
             }
@@ -1064,8 +1135,9 @@ fn trailing_singer(text: &str) -> Option<String> {
     for len in [3usize, 2, 4] {
         if chars.len() > len {
             let name: String = chars[chars.len() - len..].iter().collect();
-            if looks_like_chinese_singer(&name)
-                || KNOWN_SINGERS.iter().any(|singer| *singer == name)
+            if (looks_like_chinese_singer(&name)
+                || KNOWN_SINGERS.iter().any(|singer| *singer == name))
+                && !longer_singer_eats_place(&name, "")
             {
                 return Some(name);
             }
@@ -1310,12 +1382,41 @@ fn query_tokens(keyword: &str) -> Vec<String> {
 }
 
 fn track_matches_tokens(track: &Track, tokens: &[String]) -> bool {
-    let hay = format!("{} {}", track.title, track.artist.name).to_lowercase();
-    tokens.iter().all(|token| hay.contains(token))
+    let hay = fold_zh(&format!("{} {}", track.title, track.artist.name)).to_lowercase();
+    tokens
+        .iter()
+        .all(|token| hay.contains(&fold_zh(token).to_lowercase()))
 }
 
 fn names_match(a: &str, b: &str) -> bool {
-    a.trim().eq_ignore_ascii_case(b.trim())
+    fold_zh(a.trim()).eq_ignore_ascii_case(&fold_zh(b.trim()))
+}
+
+fn fold_zh(text: &str) -> String {
+    text.chars()
+        .map(|ch| {
+            TRAD_TO_SIMP
+                .iter()
+                .find(|(trad, _)| *trad == ch)
+                .map(|(_, simp)| *simp)
+                .unwrap_or(ch)
+        })
+        .collect()
+}
+
+fn longer_singer_eats_place(name: &str, rest: &str) -> bool {
+    let chars: Vec<char> = name.chars().collect();
+    if chars.len() != 3 {
+        return false;
+    }
+    let short: String = chars[..2].iter().collect();
+    if !looks_like_chinese_singer(&short) {
+        return false;
+    }
+    let joined = format!("{}{rest}", chars[2]);
+    PLACE_OR_EVENT_PREFIXES
+        .iter()
+        .any(|prefix| joined.starts_with(prefix))
 }
 
 fn is_sep_char(ch: char) -> bool {
@@ -1636,5 +1737,41 @@ mod tests {
         refine_display_with_query(&mut tracks, "林俊杰 江南");
         assert_eq!(tracks[0].title, "江南");
         assert_eq!(tracks[0].artist.name, "林俊杰");
+    }
+
+    #[test]
+    fn xiao_surname_and_traditional_names_are_recognized() {
+        assert!(looks_like_singer("萧敬腾"));
+        let parsed = parse_song_display("【4K Hi-Res】王妃-萧敬腾", "如歌如梦");
+        assert_eq!(parsed.title, "王妃");
+        assert_eq!(parsed.artist, "萧敬腾");
+
+        let mut tracks = vec![track("今天", 297, 1)];
+        tracks[0].artist.name = "劉德華".into();
+        retain_display_singer_matches(&mut tracks, "刘德华");
+        refine_display_with_query(&mut tracks, "刘德华");
+        assert_eq!(tracks.len(), 1);
+        assert_eq!(tracks[0].artist.name, "刘德华");
+    }
+
+    #[test]
+    fn parse_does_not_eat_city_name_after_two_char_singer() {
+        let parsed = parse_song_display("那英西安演唱会", "UP");
+        assert_eq!(parsed.artist, "那英");
+        assert_ne!(parsed.title, "安 Live");
+        assert_ne!(parsed.title, "安");
+    }
+
+    #[test]
+    fn glued_live_suffix_gets_normalized() {
+        let parsed = parse_song_display("华晨宇 - 开到荼蘼Live", "UP");
+        assert_eq!(parsed.title, "开到荼蘼 Live");
+        assert!(parsed.is_live);
+    }
+
+    #[test]
+    fn plus_sign_titles_are_compilations() {
+        assert!(is_compilation_track(&track("会爱不完+肉麻情歌", 220, 1)));
+        assert!(!is_compilation_track(&track("晴天", 269, 1)));
     }
 }
