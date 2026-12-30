@@ -16,9 +16,14 @@ const COMPILATION_KEYWORDS: &[&str] = &[
     "百首",
     "全收录",
     "一次看过瘾",
+    "一次听到过瘾",
     "精选",
     "合辑",
     "混剪",
+    "整合",
+    "最全",
+    "多现场",
+    "多视角",
 ];
 
 const LIVE_MARKERS: &[&str] = &["现场", "演唱会", "音乐会", "大合唱"];
@@ -187,7 +192,36 @@ const CITY_SONG_TITLES: &[&str] = &["成都"];
 
 const LEFTOVER_PLACE_TITLES: &[&str] = &[
     "重庆", "贵阳", "西安", "香港", "台北", "厦门", "广州", "深圳", "武汉", "苏州",
-    "澳门", "巡回", "现场", "鸟巢", "红馆",
+    "澳门", "巡回", "现场", "鸟巢", "红馆", "哈尔滨", "南京", "杭州", "北京", "上海",
+    "宁波", "花莲", "高雄", "成都站",
+];
+
+/// Signature songs that Bilibili uploads often tag with the wrong singer.
+const KNOWN_SONG_OWNERS: &[(&str, &str)] = &[
+    ("我不难过", "孙燕姿"),
+    ("笑忘书", "王菲"),
+    ("爱我还是他", "陶喆"),
+    ("流年", "王菲"),
+    ("给我一首歌的时间", "周杰伦"),
+    ("修炼爱情", "林俊杰"),
+    ("晴天", "周杰伦"),
+    ("青花瓷", "周杰伦"),
+    ("演员", "薛之谦"),
+    ("泡沫", "邓紫棋"),
+    ("后来", "刘若英"),
+    ("童话", "光良"),
+    ("十年", "陈奕迅"),
+    ("富士山下", "陈奕迅"),
+    ("红日", "李克勤"),
+    ("吻别", "张学友"),
+    ("甜蜜蜜", "邓丽君"),
+    ("月亮代表我的心", "邓丽君"),
+    ("起风了", "买辣椒也用券"),
+    ("不能说的秘密", "周杰伦"),
+    ("美人鱼", "周杰伦"),
+    ("夜空中最亮的星", "逃跑计划"),
+    ("说爱你", "蔡依林"),
+    ("刻在我心底的名字", "卢广仲"),
 ];
 
 const COMPOUND_SURNAMES: &[&str] = &[
@@ -281,7 +315,7 @@ pub fn parse_song_display(raw_title: &str, artist_hint: &str) -> SongDisplay {
         title = raw.clone();
     }
 
-    if !names_match(&artist, hint) {
+    if !names_match(&artist, hint) && format_collab_singers(&artist).is_none() {
         artist = refine_artist(&artist);
     }
     if !looks_like_singer(&artist) {
@@ -316,7 +350,7 @@ pub fn parse_song_display(raw_title: &str, artist_hint: &str) -> SongDisplay {
     artist = collapse_ws(&artist)
         .trim_matches(|ch| matches!(ch, '【' | '】' | '[' | ']' | '「' | '」' | '丨' | '|'))
         .to_string();
-    if !names_match(&artist, hint) {
+    if !names_match(&artist, hint) && format_collab_singers(&artist).is_none() {
         if let Some(extracted) = extract_singer(&artist) {
             artist = extracted;
         }
@@ -332,11 +366,36 @@ pub fn parse_song_display(raw_title: &str, artist_hint: &str) -> SongDisplay {
     if is_live && !title.to_ascii_lowercase().ends_with(" live") {
         title = format!("{title} Live");
     }
+    title = collapse_internal_live(&title);
+    if let Some(collab) = format_collab_singers(&artist) {
+        artist = collab;
+    }
 
     SongDisplay {
         title,
         artist,
         is_live,
+    }
+}
+
+fn collapse_internal_live(title: &str) -> String {
+    let live = title.to_ascii_lowercase().ends_with(" live");
+    let core = display_title_core(title);
+    let cleaned = core
+        .split(" Live")
+        .next()
+        .unwrap_or(core)
+        .split(" live")
+        .next()
+        .unwrap_or(core)
+        .trim();
+    if cleaned.is_empty() {
+        return title.to_string();
+    }
+    if live {
+        format!("{cleaned} Live")
+    } else {
+        cleaned.to_string()
     }
 }
 
@@ -366,6 +425,9 @@ pub fn is_compilation_track(track: &Track) -> bool {
         return true;
     }
     if track.title.contains('+') || track.title.contains('＋') {
+        return true;
+    }
+    if is_song_mashup_title(&track.title) {
         return true;
     }
     has_compilation_keyword(&track.title)
@@ -426,6 +488,8 @@ pub fn retain_song_like_raw_tracks(tracks: &mut Vec<Track>) {
             "示范", "饭拍", "直拍", "短剧", "钢伴",
             "片段", "未播", "大本营", "商演", "名场面", "持更", "试听", "考古",
             "又火了", "一听前奏", "suno",
+            "talk", "混音", "第一排", "颁奖", "頒獎", "典礼", "典禮", "搜查线", "focus",
+            "vs", "更喜欢谁", "友好向",
         ]
         .iter()
         .any(|word| track.title.contains(word) || lower.contains(word))
@@ -443,6 +507,26 @@ pub fn retain_original_performance_matches(tracks: &mut Vec<Track>, keyword: &st
     tracks.retain(|track| {
         let lower = track.title.to_ascii_lowercase();
         !lower.contains("cover") && !track.title.contains("翻唱")
+    });
+}
+
+/// When searching a singer, drop famous songs that belong to someone else
+/// unless the raw title is a collab that also names the real owner.
+pub fn retain_original_song_owner_matches(tracks: &mut Vec<Track>, keyword: &str) {
+    let (singers, _) = query_roles(keyword);
+    if singers.is_empty() {
+        return;
+    }
+    tracks.retain(|track| {
+        let parsed = parse_song_display(&track.title, &track.artist.name);
+        let Some(owner) = known_song_owner(display_title_core(&parsed.title)) else {
+            return true;
+        };
+        if singers.iter().any(|singer| names_match(singer, owner)) {
+            return true;
+        }
+        let hay = fold_zh(&track.title).to_lowercase();
+        hay_has_singer_or_token(&hay, owner)
     });
 }
 
@@ -576,6 +660,13 @@ fn is_display_song_like(track: &Track) -> bool {
         || title.contains('”')
         || has_glued_pinyin(title)
         || is_spaced_lyric_title(title)
+        || title.contains("至今难忘")
+        || title.contains("最强")
+        || title.eq_ignore_ascii_case("talk")
+        || title.eq_ignore_ascii_case("aaa")
+        || title.eq_ignore_ascii_case("vs")
+        || title.contains("演唱会")
+        || title.contains("音乐会")
     {
         return false;
     }
@@ -583,6 +674,12 @@ fn is_display_song_like(track: &Track) -> bool {
         return false;
     }
     if LEFTOVER_PLACE_TITLES.contains(&title) && !CITY_SONG_TITLES.contains(&title) {
+        return false;
+    }
+    if title.chars().count() <= 6
+        && (title.ends_with('场') || title.ends_with('站') || title.ends_with('場'))
+        && !CITY_SONG_TITLES.contains(&title)
+    {
         return false;
     }
     if matches!(
@@ -657,6 +754,9 @@ pub fn refine_display_with_query(tracks: &mut [Track], keyword: &str) {
             if let Some(singer) = singers.iter().find(|singer| track.artist.name == **singer) {
                 track.artist.name = singer.clone();
             }
+        }
+        if format_collab_singers(&track.artist.name).is_some() {
+            continue;
         }
         if let Some(singer) = singers.iter().find(|singer| {
             let artist = fold_zh(&track.artist.name).to_lowercase();
@@ -848,16 +948,17 @@ fn parse_book_title(text: &str, hint: &str) -> Option<(String, String)> {
         return None;
     }
 
-    let before = extract_singer_from(
-        &strip_title_noise(&strip_bracket_tags(&text[..start])),
-        true,
-    )
-    .unwrap_or_default();
+    let before_text = strip_title_noise(&strip_bracket_tags(&text[..start]));
+    let before = extract_singer_from(&before_text, true).unwrap_or_default();
     let after_artist = extract_singer_from(after, false).unwrap_or_default();
     let event_artist = artist_from_event_brackets(text);
+    let collab = format_collab_singers(&before_text)
+        .or_else(|| format_collab_singers(text))
+        .unwrap_or_default();
 
     let known = known_performer_in_text(text).unwrap_or_default();
     let artist = [
+        collab.as_str(),
         before.as_str(),
         after_artist.as_str(),
         event_artist.as_str(),
@@ -986,6 +1087,9 @@ fn parse_embedded_singer_title(text: &str, hint: &str) -> Option<(String, String
         if !title.is_empty() && title != cleaned && title.chars().count() <= 12 {
             return Some((pick_song_token(&title), singer));
         }
+        if let Some(song) = ascii_song_token(&cleaned) {
+            return Some((song, singer));
+        }
     }
 
     if let Some(singer) = known_performer_in_text(&cleaned)
@@ -995,7 +1099,13 @@ fn parse_embedded_singer_title(text: &str, hint: &str) -> Option<(String, String
     {
         let title = strip_title_noise(&cleaned.replacen(&singer, " ", 1));
         if !title.is_empty() {
-            return Some((pick_song_token(&title), singer));
+            let picked = pick_song_token(&title);
+            if (is_clickbait_token(&picked) || picked.chars().count() > 12)
+                && ascii_song_token(&cleaned).is_some()
+            {
+                return Some((ascii_song_token(&cleaned).unwrap(), singer));
+            }
+            return Some((picked, singer));
         }
     }
 
@@ -1014,10 +1124,36 @@ fn pick_song_token(text: &str) -> String {
                 && token.chars().all(is_cjk)
                 && !looks_like_singer(token)
                 && !is_artist_junk(token)
+                && !is_clickbait_token(token)
         })
         .collect();
     candidates.sort_by_key(|token| token.chars().count());
     candidates.first().copied().unwrap_or(text).to_string()
+}
+
+fn is_clickbait_token(token: &str) -> bool {
+    ["最强", "难忘", "开场", "最好", "感动", "时刻", "创新", "突破"]
+        .iter()
+        .any(|word| token.contains(word))
+}
+
+fn ascii_song_token(text: &str) -> Option<String> {
+    text.split(|ch: char| !ch.is_ascii_alphanumeric())
+        .find(|token| {
+            let len = token.len();
+            (2..=12).contains(&len)
+                && token.chars().any(|ch| ch.is_ascii_alphabetic())
+                && token.chars().all(|ch| ch.is_ascii_alphanumeric())
+                && !matches!(
+                    token.to_ascii_lowercase().as_str(),
+                    "live" | "mv" | "ai" | "dj" | "ost" | "hd" | "hq" | "flac" | "talk" | "aaa"
+                )
+        })
+        .map(ToOwned::to_owned)
+}
+
+fn is_song_mashup_title(title: &str) -> bool {
+    title.matches(['x', 'X', '×']).count() >= 2
 }
 
 fn find_singer_in_text(text: &str) -> Option<String> {
@@ -1134,6 +1270,7 @@ fn looks_like_singer(text: &str) -> bool {
     looks_like_chinese_singer(trimmed)
         || looks_like_english_singer(trimmed)
         || is_known_performer(trimmed)
+        || format_collab_singers(trimmed).is_some()
 }
 
 fn looks_like_chinese_singer(text: &str) -> bool {
@@ -1791,6 +1928,83 @@ fn known_performer_in_text(text: &str) -> Option<String> {
     })
 }
 
+fn known_song_owner(title: &str) -> Option<&'static str> {
+    let folded = fold_zh(title.trim()).to_lowercase();
+    KNOWN_SONG_OWNERS
+        .iter()
+        .find(|(song, _)| fold_zh(song).to_lowercase() == folded)
+        .map(|(_, owner)| *owner)
+}
+
+fn format_collab_singers(text: &str) -> Option<String> {
+    let parts = split_collab_parts(text);
+    if parts.len() < 2 {
+        return None;
+    }
+    let mut singers: Vec<String> = Vec::new();
+    for part in parts {
+        let without_book = part
+            .split(['《', '「', '『'])
+            .next()
+            .unwrap_or(part.as_str());
+        let cleaned = collapse_ws(&strip_bracket_tags(without_book))
+            .trim_end_matches("合唱")
+            .trim_end_matches("合体")
+            .trim()
+            .to_string();
+        let name = if looks_like_chinese_singer(&cleaned)
+            || looks_like_english_singer(&cleaned)
+            || is_known_performer(&cleaned)
+        {
+            cleaned
+        } else {
+            trailing_singer(&cleaned)
+                .or_else(|| leading_singer(&cleaned))
+                .or_else(|| extract_singer_from(&cleaned, true))
+                .filter(|candidate| {
+                    looks_like_chinese_singer(candidate)
+                        || looks_like_english_singer(candidate)
+                        || is_known_performer(candidate)
+                })?
+        };
+        if !singers.iter().any(|existing| names_match(existing, &name)) {
+            singers.push(name);
+        }
+    }
+    (singers.len() >= 2).then(|| singers.join(" & "))
+}
+
+fn split_collab_parts(text: &str) -> Vec<String> {
+    let mut parts = Vec::new();
+    let mut current = String::new();
+    let chars: Vec<char> = text.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        let ch = chars[i];
+        let is_sep = matches!(ch, '&' | '＆' | '×')
+            || ((ch == 'x' || ch == 'X')
+                && i > 0
+                && i + 1 < chars.len()
+                && (is_cjk(chars[i - 1]) || chars[i - 1].is_whitespace())
+                && (is_cjk(chars[i + 1]) || chars[i + 1].is_whitespace()));
+        if is_sep {
+            let piece = collapse_ws(&current);
+            if !piece.is_empty() {
+                parts.push(piece);
+            }
+            current.clear();
+        } else {
+            current.push(ch);
+        }
+        i += 1;
+    }
+    let piece = collapse_ws(&current);
+    if !piece.is_empty() {
+        parts.push(piece);
+    }
+    parts
+}
+
 fn is_known_performer(name: &str) -> bool {
     let folded = fold_zh(name.trim()).to_lowercase();
     if folded.is_empty() {
@@ -2405,5 +2619,94 @@ mod tests {
         assert_eq!(tracks.len(), 2);
         assert_eq!(tracks[0].title, "因为你 所以我");
         assert_eq!(tracks[1].title, "晴天");
+    }
+
+    #[test]
+    fn mashups_and_clickbait_leftovers_are_dropped_or_repaired() {
+        assert!(is_compilation_track(&track(
+            "【周杰伦】《夏天的风》多视角多现场最全整合，让你一次听到过瘾！",
+            240,
+            1
+        )));
+        assert!(is_compilation_track(&track(
+            "【周杰伦x刘瑞琦】夏天的风x美人鱼x半岛铁盒",
+            240,
+            1
+        )));
+        assert!(!is_compilation_track(&track("周杰伦x刘瑞琦 说好的幸福呢", 240, 1)));
+
+        let parsed = parse_song_display(
+            "五月天最好的一版OAOA开场 是在现场一直创新突破的五月天 也是创造无数感动时刻的五月天 至今难忘的最强音质现场！",
+            "Sweet五迷音乐台",
+        );
+        assert_eq!(parsed.title, "OAOA Live");
+        assert_eq!(parsed.artist, "五月天");
+
+        let mut tracks = vec![track("至今难忘的最强 Live", 240, 1), track("干杯", 240, 1)];
+        retain_song_like_tracks(&mut tracks);
+        assert_eq!(tracks.len(), 1);
+        assert_eq!(tracks[0].title, "干杯");
+    }
+
+    #[test]
+    fn concert_talk_and_wrong_owner_songs_are_dropped() {
+        let mut tracks = vec![
+            track("开场talk-Tank宁波2026.12.26", 240, 1),
+            track("漂流瓶talk~Tank宁波2026.12.26", 240, 1),
+            track("花香", 240, 1),
+        ];
+        retain_song_like_raw_tracks(&mut tracks);
+        assert_eq!(tracks.len(), 1);
+        assert_eq!(tracks[0].title, "花香");
+
+        let parsed = parse_song_display("开场talk-Tank宁波2026.12.26", "一只鱼晨_tk");
+        assert_ne!(parsed.title.to_ascii_lowercase(), "talk");
+
+        let mut tracks = vec![track("哈尔滨", 240, 1), track("哈尔滨场", 240, 1), track("唯一", 240, 1)];
+        retain_song_like_tracks(&mut tracks);
+        assert_eq!(tracks.len(), 1);
+        assert_eq!(tracks[0].title, "唯一");
+
+        let mut tracks = vec![
+            track("李荣浩《我不难过》百万豪装录音棚大声听", 240, 1),
+            track("李荣浩《模特》", 240, 1),
+            track("周杰伦&蔡依林《给我一首歌的时间》", 240, 1),
+        ];
+        retain_original_song_owner_matches(&mut tracks, "李荣浩");
+        assert_eq!(tracks.len(), 2);
+        assert_eq!(tracks[0].title, "李荣浩《模特》");
+        assert_eq!(tracks[1].title, "周杰伦&蔡依林《给我一首歌的时间》");
+
+        let mut tracks = vec![track("周杰伦&蔡依林《给我一首歌的时间》", 240, 1)];
+        retain_original_song_owner_matches(&mut tracks, "蔡依林");
+        assert_eq!(tracks.len(), 1);
+
+        let parsed = parse_song_display(
+            "【8K】极限画质 周杰伦&蔡依林《给我一首歌的时间》",
+            "同学们的音乐君",
+        );
+        assert_eq!(parsed.title, "给我一首歌的时间");
+        assert_eq!(parsed.artist, "周杰伦 & 蔡依林");
+
+        let parsed = parse_song_display("林俊杰 X 谢金燕 - 姐姐 Live 时线新地球演唱会", "音乐台");
+        assert_eq!(parsed.title, "姐姐 Live");
+        assert_eq!(parsed.artist, "林俊杰 & 谢金燕");
+
+        let parsed = parse_song_display(
+            "【4K 60FPS修复】林俊杰&李健合唱《传奇》LIVE JJ20演唱会武汉站-超清官摄",
+            "音乐台",
+        );
+        assert_eq!(parsed.title, "传奇 Live");
+        assert_eq!(parsed.artist, "林俊杰 & 李健");
+
+        let mut tracks = vec![
+            track("林俊杰《美人鱼》", 240, 1),
+            track("林俊杰《江南》", 240, 1),
+            track("孙楠VS林俊杰A4~Eb5，这是一个友好向视频", 240, 1),
+        ];
+        retain_song_like_raw_tracks(&mut tracks);
+        retain_original_song_owner_matches(&mut tracks, "林俊杰");
+        assert_eq!(tracks.len(), 1);
+        assert_eq!(tracks[0].title, "林俊杰《江南》");
     }
 }
