@@ -4,6 +4,7 @@ use crate::bili::api::{BiliApi, json_id_to_string, json_mid_to_option, normalize
 use crate::bili::client::BiliClient;
 use crate::error::{BiliError, Result};
 use crate::models::{Artist, FavFolder, Track, TrackId};
+use crate::title::{is_live_title, prepare_tracks};
 
 const MUSIC_RANKING_RID: &str = "1003";
 const MUSIC_REGION_FEED_ID: &str = "1003";
@@ -67,15 +68,14 @@ impl BiliApi {
         let Some(items) = data.get("list").and_then(Value::as_array) else {
             return Ok(Vec::new());
         };
-        let mut tracks = Vec::with_capacity(items.len().min(limit));
+        let mut tracks = Vec::with_capacity(items.len());
         for item in items {
             if let Some(track) = parse_archive_card(item) {
                 tracks.push(track);
-                if tracks.len() >= limit {
-                    break;
-                }
             }
         }
+        let mut tracks = prepare_tracks(tracks, true);
+        tracks.truncate(limit);
         Ok(tracks)
     }
 
@@ -108,7 +108,10 @@ impl BiliApi {
         let Some(archives) = data.get("archives").and_then(Value::as_array) else {
             return Ok(Vec::new());
         };
-        Ok(archives.iter().filter_map(parse_archive_card).collect())
+        Ok(prepare_tracks(
+            archives.iter().filter_map(parse_archive_card).collect(),
+            true,
+        ))
     }
 
     /// Fetch related tracks for roaming playback (`/x/web-interface/archive/related`).
@@ -143,7 +146,7 @@ impl BiliApi {
                 tracks.push(track);
             }
         }
-        Ok(tracks)
+        Ok(prepare_tracks(tracks, true))
     }
 
     /// Fetch a user's created favorite folders and collected folders/seasons (read-only).
@@ -258,7 +261,8 @@ impl BiliApi {
                 )
                 .await?;
             let data = BiliClient::extract_data(json)?;
-            return Ok(parse_season_items(&data, folder.mid, page, page_size));
+            let (tracks, has_more) = parse_season_items(&data, folder.mid, page, page_size);
+            return Ok((prepare_tracks(tracks, false), has_more));
         }
 
         let media_id_str = folder.id.to_string();
@@ -276,7 +280,8 @@ impl BiliApi {
             )
             .await?;
         let data = BiliClient::extract_data(json)?;
-        Ok(parse_fav_folder_items(&data))
+        let (tracks, has_more) = parse_fav_folder_items(&data);
+        Ok((prepare_tracks(tracks, false), has_more))
     }
 }
 
@@ -325,16 +330,32 @@ fn parse_toplist_tracks(data: &Value) -> Vec<Track> {
             continue;
         }
         let cid = normalize_cid(item.get("creation_first_cid"));
-        let title = item
+        let video_title = item
             .get("creation_title")
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string();
+        let music_title = item
+            .get("music_title")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(video_title.as_str())
+            .to_string();
+        let title = if is_live_title(&video_title) && !is_live_title(&music_title) {
+            format!("{music_title} Live")
+        } else {
+            music_title
+        };
+        let singer = item
+            .get("singer")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
         let artist = Artist {
             id: json_mid_to_option(item.get("creation_up")),
-            name: item
-                .get("creation_nickname")
-                .and_then(Value::as_str)
+            name: singer
+                .or_else(|| item.get("creation_nickname").and_then(Value::as_str))
                 .unwrap_or("")
                 .to_string(),
         };
@@ -361,7 +382,10 @@ fn parse_toplist_tracks(data: &Value) -> Vec<Track> {
         ));
     }
     ranked.sort_by_key(|(rank, _)| *rank);
-    ranked.into_iter().map(|(_, track)| track).collect()
+    prepare_tracks(
+        ranked.into_iter().map(|(_, track)| track).collect(),
+        true,
+    )
 }
 
 fn parse_archive_card(item: &Value) -> Option<Track> {
@@ -818,7 +842,7 @@ mod tests {
 
         assert_eq!(tracks[0].id.bvid, "BV1rank1");
         assert_eq!(tracks[0].id.cid, "111222");
-        assert_eq!(tracks[0].title, "Video One");
+        assert_eq!(tracks[0].title, "Song One Label");
         assert_eq!(tracks[0].artist.id.as_deref(), Some("101"));
         assert_eq!(tracks[0].artist.name, "Creator One");
         assert_eq!(tracks[0].cover_url, "https://i0.hdslb.com/c1.jpg");
@@ -826,9 +850,9 @@ mod tests {
 
         assert_eq!(tracks[1].id.bvid, "BV1rank2");
         assert_eq!(tracks[1].id.cid, "");
-        assert_eq!(tracks[1].title, "Video Two");
+        assert_eq!(tracks[1].title, "Song Two Label");
         assert_eq!(tracks[1].artist.id.as_deref(), Some("202"));
-        assert_eq!(tracks[1].artist.name, "Creator Two");
+        assert_eq!(tracks[1].artist.name, "Label Singer");
         assert_eq!(tracks[1].cover_url, "https://i0.hdslb.com/c2.jpg");
         assert_eq!(tracks[1].duration_secs, 210);
 

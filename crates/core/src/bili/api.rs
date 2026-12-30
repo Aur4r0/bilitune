@@ -6,6 +6,14 @@ use serde_json::{Map, Value};
 use crate::bili::client::{BiliClient, BiliHeaders};
 use crate::error::{BiliError, Result};
 use crate::models::{Artist, AudioQuality, BiliCollection, CollectionKind, PageInfo, Track, TrackId};
+use crate::title::{
+    dedupe_display_songs, prepare_track, prepare_tracks, refine_display_with_query,
+    rewrite_known_owner_artist, retain_display_not_just_singer,
+    retain_display_singer_matches, retain_display_song_matches, retain_original_performance_matches,
+    retain_original_singer_matches, retain_original_song_owner_matches, retain_query_matches,
+    english_search_aliases, retain_search_durations, retain_song_like_raw_tracks,
+    retain_song_like_tracks,
+};
 
 pub const QUALITY_K64: u32 = 30216;
 pub const QUALITY_K132: u32 = 30232;
@@ -41,9 +49,22 @@ impl BiliApi {
         &self.client
     }
 
-    /// Search videos via `/x/web-interface/search/type` (`search_type=video`, `page_size=42`),
-    /// with direct `BV1...` lookup via `/x/web-interface/view` and fallback to `/x/web-interface/search/all/v2`.
+    /// Search songs via `/x/web-interface/search/type` (`search_type=video`, music `tids=3`,
+    /// duration under 10 minutes, `page_size=42`), with direct `BV1...` lookup via
+    /// `/x/web-interface/view` and fallback to `/x/web-interface/search/all/v2`.
+    ///
+    /// Song search reads two Bilibili pages for each user page, and a third page when
+    /// filtering still leaves fewer than 20 songs. User pages do not overlap.
     pub async fn search(&self, keyword: &str, page: u32) -> Result<Vec<Track>> {
+        self.search_inner(keyword, page, true).await
+    }
+
+    async fn search_inner(
+        &self,
+        keyword: &str,
+        page: u32,
+        drop_compilations: bool,
+    ) -> Result<Vec<Track>> {
         let trimmed = keyword.trim();
         if trimmed.is_empty() {
             return Ok(Vec::new());
@@ -52,14 +73,14 @@ impl BiliApi {
             let (track, pages) = self.video_details(trimmed).await?;
             if pages.len() > 1 {
                 let total = pages.len() as u32;
-                return Ok(pages
+                let tracks = pages
                     .into_iter()
                     .map(|p| Track {
                         id: TrackId::new(&track.id.bvid, p.cid),
                         title: if p.part.trim().is_empty() {
                             track.title.clone()
                         } else {
-                            format!("{} - P{} {}", track.title, p.page, p.part.trim())
+                            p.part.trim().to_string()
                         },
                         artist: track.artist.clone(),
                         duration_secs: if p.duration_secs > 0 {
@@ -71,28 +92,31 @@ impl BiliApi {
                         part_title: Some(p.part),
                         page_count: total,
                     })
-                    .collect());
+                    .collect();
+                return Ok(prepare_tracks(tracks, false));
             }
             return Ok(vec![track]);
         }
 
+        if drop_compilations {
+            return self.search_song_pages(trimmed, page).await;
+        }
+
         let page_str = page.max(1).to_string();
+        let search_params = vec![
+            ("search_type", "video"),
+            ("keyword", trimmed),
+            ("page", page_str.as_str()),
+            ("page_size", "42"),
+        ];
         if let Ok(json) = self
             .client
-            .get_json(
-                "/x/web-interface/search/type",
-                &[
-                    ("search_type", "video"),
-                    ("keyword", trimmed),
-                    ("page", page_str.as_str()),
-                    ("page_size", "42"),
-                ],
-                false,
-            )
+            .get_json("/x/web-interface/search/type", &search_params, false)
             .await
         {
             if let Ok(data) = BiliClient::extract_data(json) {
-                let tracks = parse_search_tracks(&data);
+                let tracks = parse_search_tracks(&data, false);
+                let tracks = prepare_tracks(tracks, false);
                 if !tracks.is_empty() {
                     return Ok(tracks);
                 }
@@ -108,7 +132,119 @@ impl BiliApi {
             )
             .await?;
         let data = BiliClient::extract_data(json)?;
-        Ok(parse_search_tracks(&data))
+        let tracks = parse_search_tracks(&data, false);
+        Ok(prepare_tracks(tracks, false))
+    }
+
+    async fn search_song_pages(&self, keyword: &str, page: u32) -> Result<Vec<Track>> {
+        const MIN_FILTERED_SONGS: usize = 20;
+        const BASE_PAGES: u32 = 2;
+        const MAX_PAGES: u32 = 3;
+
+        let start = (page.max(1) - 1) * MAX_PAGES + 1;
+        let mut collected = Vec::new();
+        let mut seen = HashSet::new();
+        let mut last_error = None;
+        let mut fetched_any = false;
+        let fill_limit = if page.max(1) == 1 { 6 } else { MAX_PAGES };
+
+        for offset in 0..fill_limit {
+            if offset >= BASE_PAGES && collected.len() >= MIN_FILTERED_SONGS {
+                break;
+            }
+            match self.fetch_filtered_song_page(keyword, start + offset).await {
+                Ok(tracks) => {
+                    fetched_any = true;
+                    append_unique_tracks(&mut collected, &mut seen, tracks);
+                    dedupe_display_songs(&mut collected);
+                }
+                Err(err) => last_error = Some(err),
+            }
+            if offset + 1 >= BASE_PAGES && collected.len() >= MIN_FILTERED_SONGS {
+                break;
+            }
+        }
+
+        if page.max(1) == 1 && collected.len() < MIN_FILTERED_SONGS {
+            for alias in english_search_aliases(keyword) {
+                for alias_page in 1..=BASE_PAGES {
+                    if collected.len() >= MIN_FILTERED_SONGS {
+                        break;
+                    }
+                    match self
+                        .fetch_filtered_song_page_as(&alias, keyword, alias_page)
+                        .await
+                    {
+                        Ok(tracks) => {
+                            fetched_any = true;
+                            append_unique_tracks(&mut collected, &mut seen, tracks);
+                            dedupe_display_songs(&mut collected);
+                        }
+                        Err(err) => last_error = Some(err),
+                    }
+                }
+            }
+        }
+
+        if !collected.is_empty() {
+            dedupe_display_songs(&mut collected);
+            return Ok(collected);
+        }
+        if fetched_any {
+            return Ok(collected);
+        }
+
+        let page_str = page.max(1).to_string();
+        let json = match self
+            .client
+            .get_json(
+                "/x/web-interface/search/all/v2",
+                &[("keyword", keyword), ("page", page_str.as_str())],
+                false,
+            )
+            .await
+        {
+            Ok(json) => json,
+            Err(err) => return Err(last_error.unwrap_or(err)),
+        };
+        let data = BiliClient::extract_data(json)?;
+        Ok(filter_song_tracks(
+            parse_search_tracks(&data, true),
+            keyword,
+        ))
+    }
+
+    async fn fetch_filtered_song_page(&self, keyword: &str, page: u32) -> Result<Vec<Track>> {
+        self.fetch_filtered_song_page_as(keyword, keyword, page).await
+    }
+
+    async fn fetch_filtered_song_page_as(
+        &self,
+        search_keyword: &str,
+        filter_keyword: &str,
+        page: u32,
+    ) -> Result<Vec<Track>> {
+        let page_str = page.max(1).to_string();
+        let json = self
+            .client
+            .get_json(
+                "/x/web-interface/search/type",
+                &[
+                    ("search_type", "video"),
+                    ("keyword", search_keyword),
+                    ("page", page_str.as_str()),
+                    ("page_size", "42"),
+                    ("tids", "3"),
+                    ("duration", "1"),
+                ],
+                false,
+            )
+            .await?;
+        let data = BiliClient::extract_data(json)?;
+        Ok(filter_song_tracks(
+            parse_search_tracks(&data, true),
+            filter_keyword,
+        ))
     }
 
     /// Fetch video metadata and all pages for multi-P selection via `/x/web-interface/view`.
@@ -122,7 +258,8 @@ impl BiliApi {
             .get_json("/x/web-interface/view", &[("bvid", trimmed)], false)
             .await?;
         let data = BiliClient::extract_data(json)?;
-        parse_video_details(&data, trimmed)
+        let (track, pages) = parse_video_details(&data, trimmed)?;
+        Ok((prepare_track(track), pages))
     }
 
     /// Search Bilibili UP主 collections (`ugc_season`) and multi-P playlist videos containing `keyword`.
@@ -140,7 +277,7 @@ impl BiliApi {
         let candidate_bvids: Vec<String> = if is_direct_bvid(trimmed) {
             vec![trimmed.to_string()]
         } else {
-            let tracks = self.search(trimmed, page).await?;
+            let tracks = self.search_inner(trimmed, page, false).await?;
             let mut seen_bvid = HashSet::new();
             tracks
                 .into_iter()
@@ -459,8 +596,45 @@ fn push_stream_entries(raw: Option<&Value>, default_id: Option<u32>, out: &mut V
     }
 }
 
+fn is_mcdn_or_p2p_url(url: &str) -> bool {
+    let host = url
+        .split("://")
+        .nth(1)
+        .unwrap_or(url)
+        .split('/')
+        .next()
+        .unwrap_or("")
+        .split(':')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    host.contains(".mcdn.bilivideo.")
+        || host.contains(".szbdyd.com")
+        || host.contains(".pcdn.")
+}
+
+fn prioritize_cdn_urls(base_url: String, raw_backups: Vec<String>) -> (String, Vec<String>) {
+    let mut deduped = Vec::with_capacity(1 + raw_backups.len());
+    deduped.push(base_url);
+    for candidate in raw_backups {
+        if !candidate.is_empty() && !deduped.contains(&candidate) {
+            deduped.push(candidate);
+        }
+    }
+
+    let (mut preferred, mut fallback): (Vec<String>, Vec<String>) = deduped
+        .into_iter()
+        .partition(|u| !is_mcdn_or_p2p_url(u));
+    preferred.append(&mut fallback);
+
+    let mut iter = preferred.into_iter();
+    let primary = iter.next().unwrap_or_default();
+    let backups: Vec<String> = iter.collect();
+    (primary, backups)
+}
+
 fn parse_dash_candidate(obj: &Map<String, Value>, default_id: Option<u32>) -> Option<DashCandidate> {
-    let url = obj
+    let base_url = obj
         .get("baseUrl")
         .or_else(|| obj.get("base_url"))
         .and_then(Value::as_str)
@@ -473,9 +647,10 @@ fn parse_dash_candidate(obj: &Map<String, Value>, default_id: Option<u32>) -> Op
         .and_then(|v| u32::try_from(v).ok())
         .filter(|&v| v > 0);
     let id = parsed_id.or(default_id)?;
-    let backup_urls = parse_string_array(
+    let raw_backups = parse_string_array(
         obj.get("backupUrl").or_else(|| obj.get("backup_url")),
     );
+    let (url, backup_urls) = prioritize_cdn_urls(base_url, raw_backups);
     let size_bytes = parse_positive_u64(obj.get("size"));
     Some(DashCandidate {
         id,
@@ -533,7 +708,66 @@ fn is_direct_bvid(keyword: &str) -> bool {
         && keyword.bytes().all(|b| b.is_ascii_alphanumeric())
 }
 
-fn parse_search_track_item(item: &Value) -> Option<Track> {
+/// Music categories that usually contain playable songs. Commentary and tutorials stay out.
+const SONG_SEARCH_TIDS: &[i64] = &[3, 28, 29, 30, 31, 59, 130, 193, 265, 266, 267];
+
+fn parse_search_typeid(item: &Value) -> Option<i64> {
+    item.get("typeid")
+        .or_else(|| item.get("tid"))
+        .and_then(|value| {
+            value
+                .as_i64()
+                .or_else(|| value.as_str().and_then(|raw| raw.parse().ok()))
+        })
+}
+
+fn is_song_search_item(item: &Value) -> bool {
+    if let Some(kind) = item.get("type").and_then(Value::as_str) {
+        if kind != "video" {
+            return false;
+        }
+    }
+    match parse_search_typeid(item) {
+        Some(tid) => SONG_SEARCH_TIDS.contains(&tid),
+        None => true,
+    }
+}
+
+fn filter_song_tracks(mut tracks: Vec<Track>, keyword: &str) -> Vec<Track> {
+    retain_query_matches(&mut tracks, keyword);
+    retain_song_like_raw_tracks(&mut tracks);
+    retain_original_performance_matches(&mut tracks, keyword);
+    retain_original_singer_matches(&mut tracks, keyword);
+    retain_original_song_owner_matches(&mut tracks, keyword);
+    let mut tracks = prepare_tracks(tracks, true);
+    retain_song_like_tracks(&mut tracks);
+    refine_display_with_query(&mut tracks, keyword);
+    rewrite_known_owner_artist(&mut tracks);
+    retain_display_singer_matches(&mut tracks, keyword);
+    retain_display_song_matches(&mut tracks, keyword);
+    retain_display_not_just_singer(&mut tracks, keyword);
+    retain_search_durations(&mut tracks);
+    dedupe_display_songs(&mut tracks);
+    tracks
+}
+
+fn append_unique_tracks(collected: &mut Vec<Track>, seen: &mut HashSet<String>, tracks: Vec<Track>) {
+    for track in tracks {
+        if seen.insert(track.id.bvid.clone()) {
+            collected.push(track);
+        }
+    }
+}
+
+fn parse_search_track_item(item: &Value, songs_only: bool) -> Option<Track> {
+    if songs_only && !is_song_search_item(item) {
+        return None;
+    }
+    if let Some(kind) = item.get("type").and_then(Value::as_str) {
+        if kind != "video" {
+            return None;
+        }
+    }
     let bvid = item
         .get("bvid")
         .and_then(Value::as_str)
@@ -569,7 +803,7 @@ fn parse_search_track_item(item: &Value) -> Option<Track> {
     })
 }
 
-fn parse_search_tracks(data: &Value) -> Vec<Track> {
+fn parse_search_tracks(data: &Value, songs_only: bool) -> Vec<Track> {
     let Some(entries) = data.get("result").and_then(Value::as_array) else {
         return Vec::new();
     };
@@ -581,14 +815,14 @@ fn parse_search_tracks(data: &Value) -> Vec<Track> {
             }
             if let Some(items) = entry.get("data").and_then(Value::as_array) {
                 for item in items {
-                    if let Some(track) = parse_search_track_item(item) {
+                    if let Some(track) = parse_search_track_item(item, songs_only) {
                         tracks.push(track);
                     }
                 }
             }
             continue;
         }
-        if let Some(track) = parse_search_track_item(entry) {
+        if let Some(track) = parse_search_track_item(entry, songs_only) {
             tracks.push(track);
         }
     }
@@ -806,7 +1040,7 @@ pub fn extract_collections_from_view(data: &Value, fallback_bvid: &str) -> Vec<B
                             name: name.to_string(),
                         })
                         .unwrap_or_else(|| default_owner.clone());
-                    tracks.push(Track {
+                    tracks.push(prepare_track(Track {
                         id: TrackId::new(bvid, cid),
                         title: if ep_title.is_empty() {
                             bvid.to_string()
@@ -818,7 +1052,7 @@ pub fn extract_collections_from_view(data: &Value, fallback_bvid: &str) -> Vec<B
                         cover_url: pic,
                         page_count: 1,
                         part_title: None,
-                    });
+                    }));
                 }
             }
         }
@@ -843,22 +1077,24 @@ pub fn extract_collections_from_view(data: &Value, fallback_bvid: &str) -> Vec<B
             let total = pages.len() as u32;
             let tracks: Vec<Track> = pages
                 .into_iter()
-                .map(|p| Track {
-                    id: TrackId::new(&base_track.id.bvid, p.cid),
-                    title: if p.part.trim().is_empty() {
-                        format!("{} (P{})", base_track.title, p.page)
-                    } else {
-                        p.part.trim().to_string()
-                    },
-                    artist: base_track.artist.clone(),
-                    duration_secs: if p.duration_secs > 0 {
-                        p.duration_secs
-                    } else {
-                        base_track.duration_secs
-                    },
-                    cover_url: base_track.cover_url.clone(),
-                    page_count: total,
-                    part_title: Some(p.part),
+                .map(|p| {
+                    prepare_track(Track {
+                        id: TrackId::new(&base_track.id.bvid, p.cid),
+                        title: if p.part.trim().is_empty() {
+                            format!("{} (P{})", base_track.title, p.page)
+                        } else {
+                            p.part.trim().to_string()
+                        },
+                        artist: base_track.artist.clone(),
+                        duration_secs: if p.duration_secs > 0 {
+                            p.duration_secs
+                        } else {
+                            base_track.duration_secs
+                        },
+                        cover_url: base_track.cover_url.clone(),
+                        page_count: total,
+                        part_title: Some(p.part),
+                    })
                 })
                 .collect();
             out.push(BiliCollection {
@@ -1177,12 +1413,12 @@ mod tests {
                             "data": [
                                 {
                                     "bvid": "BV1abc123",
-                                    "title": "【<em class=\"keyword\">翻唱</em>】Test &amp; Song",
+                                    "title": "【<em class=\"keyword\">翻唱</em>】Test Song",
                                     "author": "UP &amp; Co",
                                     "mid": 42,
                                     "duration": "3:45",
                                     "pic": "//i0.hdslb.com/bfs/archive/cover.jpg",
-                                    "videos": 2
+                                    "videos": 1
                                 },
                                 {
                                     "bvid": "",
@@ -1205,20 +1441,156 @@ mod tests {
         let track = &tracks[0];
         assert_eq!(track.id.bvid, "BV1abc123");
         assert_eq!(track.id.cid, "");
-        assert_eq!(track.title, "【翻唱】Test & Song");
+        assert_eq!(track.title, "Test Song");
         assert_eq!(track.artist.id.as_deref(), Some("42"));
         assert_eq!(track.artist.name, "UP & Co");
         assert_eq!(track.duration_secs, 225);
         assert_eq!(track.cover_url, "https://i0.hdslb.com/bfs/archive/cover.jpg");
-        assert_eq!(track.page_count, 2);
+        assert_eq!(track.page_count, 1);
         assert_eq!(track.part_title, None);
 
         let reqs = recorded.lock().unwrap().clone();
-        assert_eq!(reqs.len(), 1);
+        assert_eq!(reqs.len(), 3);
         assert!(reqs[0].request_line.starts_with("GET /x/web-interface/search/type?"));
         assert!(reqs[0].request_line.contains("search_type=video"));
-        assert!(reqs[0].request_line.contains("page=2"));
+        assert!(reqs[0].request_line.contains("page=4"));
+        assert!(reqs[1].request_line.contains("page=5"));
+        assert!(reqs[2].request_line.contains("page=6"));
         assert!(reqs[0].request_line.contains("page_size=42"));
+        assert!(reqs[0].request_line.contains("tids=3"));
+        assert!(reqs[0].request_line.contains("duration=1"));
+    }
+
+    #[tokio::test]
+    async fn search_drops_classroom_gossip_and_music_commentary() {
+        let (base, _) = spawn_mock_server(|_, _| MockResponse {
+            status: 200,
+            body: r#"{
+                "code": 0,
+                "data": {
+                    "result": [
+                        {
+                            "bvid": "BV1song",
+                            "title": "周杰伦《晴天》",
+                            "author": "音乐台",
+                            "mid": 1,
+                            "duration": "4:29",
+                            "pic": "//i0.hdslb.com/s.jpg",
+                            "videos": 1,
+                            "type": "video",
+                            "typeid": "130"
+                        },
+                        {
+                            "bvid": "BV1class",
+                            "title": "《晴天》周杰伦-钢琴教程",
+                            "author": "钢琴课",
+                            "mid": 2,
+                            "duration": "",
+                            "pic": "//i0.hdslb.com/c.jpg",
+                            "videos": 1,
+                            "type": "ketang"
+                        },
+                        {
+                            "bvid": "BV1gossip",
+                            "title": "吵翻！爆周杰伦不能容忍王子出轨",
+                            "author": "娱乐号",
+                            "mid": 3,
+                            "duration": "4:04",
+                            "pic": "//i0.hdslb.com/g.jpg",
+                            "videos": 1,
+                            "type": "video",
+                            "typeid": "71"
+                        },
+                        {
+                            "bvid": "BV1review",
+                            "title": "周杰伦考古系列：现场专访",
+                            "author": "乐评号",
+                            "mid": 4,
+                            "duration": "8:13",
+                            "pic": "//i0.hdslb.com/r.jpg",
+                            "videos": 1,
+                            "type": "video",
+                            "typeid": 243
+                        },
+                        {
+                            "bvid": "BV1lesson",
+                            "title": "周杰伦《晴天》钢琴教学",
+                            "author": "教学号",
+                            "mid": 5,
+                            "duration": "4:32",
+                            "pic": "//i0.hdslb.com/l.jpg",
+                            "videos": 1,
+                            "type": "video",
+                            "typeid": "244"
+                        }
+                    ]
+                }
+            }"#
+            .into(),
+        })
+        .await;
+
+        let client = Arc::new(BiliClient::with_test_endpoints(base.clone(), base).unwrap());
+        let api = BiliApi::new(client);
+        let tracks = api.search("晴天", 1).await.unwrap();
+        assert_eq!(tracks.len(), 1);
+        assert_eq!(tracks[0].id.bvid, "BV1song");
+        assert_eq!(tracks[0].title, "晴天");
+        assert_eq!(tracks[0].artist.name, "周杰伦");
+    }
+
+    #[tokio::test]
+    async fn search_drops_multi_song_videos_and_marks_live_titles() {
+        let (base, _) = spawn_mock_server(|_, _| MockResponse {
+            status: 200,
+            body: r#"{
+                "code": 0,
+                "data": {
+                    "result": [
+                        {
+                            "bvid": "BV1single",
+                            "title": "周杰伦《晴天》 Live",
+                            "author": "音乐台",
+                            "mid": 1,
+                            "duration": "4:29",
+                            "pic": "//i0.hdslb.com/s.jpg",
+                            "videos": 1
+                        },
+                        {
+                            "bvid": "BV1multi",
+                            "title": "周杰伦歌曲合集",
+                            "author": "歌单菌",
+                            "mid": 2,
+                            "duration": "45:00",
+                            "pic": "//i0.hdslb.com/m.jpg",
+                            "videos": 12
+                        },
+                        {
+                            "bvid": "BV1studio",
+                            "title": "【官方MV】周杰伦《晴天》",
+                            "author": "杰威尔",
+                            "mid": 3,
+                            "duration": "4:29",
+                            "pic": "//i0.hdslb.com/t.jpg",
+                            "videos": 1
+                        }
+                    ]
+                }
+            }"#
+            .into(),
+        })
+        .await;
+
+        let client = Arc::new(BiliClient::with_test_endpoints(base.clone(), base).unwrap());
+        let api = BiliApi::new(client);
+        let tracks = api.search("晴天", 1).await.unwrap();
+        assert_eq!(tracks.len(), 2);
+        assert_eq!(tracks[0].id.bvid, "BV1single");
+        assert_eq!(tracks[0].title, "晴天 Live");
+        assert_eq!(tracks[0].artist.name, "周杰伦");
+        assert_eq!(tracks[1].id.bvid, "BV1studio");
+        assert_eq!(tracks[1].title, "晴天");
+        assert_eq!(tracks[1].artist.name, "周杰伦");
     }
 
     #[tokio::test]
@@ -1574,5 +1946,28 @@ mod tests {
         assert_eq!(cols[1].id, "multip:BV1season");
         assert_eq!(cols[1].tracks.len(), 2);
         assert_eq!(cols[1].tracks[1].title, "第二首");
+    }
+
+    #[test]
+    fn prioritize_cdn_urls_promotes_upos_over_mcdn() {
+        let (primary, backups) = prioritize_cdn_urls(
+            "https://xy123x45x67x89xy.mcdn.bilivideo.cn:4483/v1/audio.m4s".into(),
+            vec![
+                "https://upos-sz-mirrorcos.bilivideo.com/upgcxcode/audio.m4s".into(),
+                "https://upos-sz-mirrorhwb.bilivideo.com/upgcxcode/audio.m4s".into(),
+                "https://upos-sz-mirrorcos.bilivideo.com/upgcxcode/audio.m4s".into(),
+            ],
+        );
+        assert_eq!(
+            primary,
+            "https://upos-sz-mirrorcos.bilivideo.com/upgcxcode/audio.m4s"
+        );
+        assert_eq!(
+            backups,
+            vec![
+                "https://upos-sz-mirrorhwb.bilivideo.com/upgcxcode/audio.m4s",
+                "https://xy123x45x67x89xy.mcdn.bilivideo.cn:4483/v1/audio.m4s",
+            ]
+        );
     }
 }

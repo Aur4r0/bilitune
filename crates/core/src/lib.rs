@@ -6,3 +6,4 @@ pub mod error;
 pub mod lyrics;
 pub mod models;
 pub mod storage;
+pub mod title;
