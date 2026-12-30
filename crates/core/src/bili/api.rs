@@ -8,8 +8,9 @@ use crate::error::{BiliError, Result};
 use crate::models::{Artist, AudioQuality, BiliCollection, CollectionKind, PageInfo, Track, TrackId};
 use crate::title::{
     prepare_track, prepare_tracks, refine_display_with_query, retain_display_not_just_singer,
-    retain_display_singer_matches, retain_display_song_matches, retain_query_matches,
-    retain_search_durations, retain_song_like_raw_tracks, retain_song_like_tracks,
+    retain_display_singer_matches, retain_display_song_matches, retain_original_performance_matches,
+    retain_original_singer_matches, retain_query_matches, retain_search_durations,
+    retain_song_like_raw_tracks, retain_song_like_tracks,
 };
 
 pub const QUALITY_K64: u32 = 30216;
@@ -49,6 +50,9 @@ impl BiliApi {
     /// Search songs via `/x/web-interface/search/type` (`search_type=video`, music `tids=3`,
     /// duration under 10 minutes, `page_size=42`), with direct `BV1...` lookup via
     /// `/x/web-interface/view` and fallback to `/x/web-interface/search/all/v2`.
+    ///
+    /// Song search reads two Bilibili pages for each user page, and a third page when
+    /// filtering still leaves fewer than 20 songs. User pages do not overlap.
     pub async fn search(&self, keyword: &str, page: u32) -> Result<Vec<Track>> {
         self.search_inner(keyword, page, true).await
     }
@@ -92,38 +96,25 @@ impl BiliApi {
             return Ok(vec![track]);
         }
 
+        if drop_compilations {
+            return self.search_song_pages(trimmed, page).await;
+        }
+
         let page_str = page.max(1).to_string();
-        let mut search_params = vec![
+        let search_params = vec![
             ("search_type", "video"),
             ("keyword", trimmed),
             ("page", page_str.as_str()),
             ("page_size", "42"),
         ];
-        if drop_compilations {
-            // Music parent category, and videos shorter than 10 minutes.
-            search_params.push(("tids", "3"));
-            search_params.push(("duration", "1"));
-        }
         if let Ok(json) = self
             .client
             .get_json("/x/web-interface/search/type", &search_params, false)
             .await
         {
             if let Ok(data) = BiliClient::extract_data(json) {
-                let mut tracks = parse_search_tracks(&data, drop_compilations);
-                if drop_compilations {
-                    retain_query_matches(&mut tracks, trimmed);
-                    retain_song_like_raw_tracks(&mut tracks);
-                }
-                let mut tracks = prepare_tracks(tracks, drop_compilations);
-                if drop_compilations {
-                    retain_song_like_tracks(&mut tracks);
-                    refine_display_with_query(&mut tracks, trimmed);
-                    retain_display_singer_matches(&mut tracks, trimmed);
-                    retain_display_song_matches(&mut tracks, trimmed);
-                    retain_display_not_just_singer(&mut tracks, trimmed);
-                    retain_search_durations(&mut tracks);
-                }
+                let tracks = parse_search_tracks(&data, false);
+                let tracks = prepare_tracks(tracks, false);
                 if !tracks.is_empty() {
                     return Ok(tracks);
                 }
@@ -139,21 +130,86 @@ impl BiliApi {
             )
             .await?;
         let data = BiliClient::extract_data(json)?;
-        let mut tracks = parse_search_tracks(&data, drop_compilations);
-        if drop_compilations {
-            retain_query_matches(&mut tracks, trimmed);
-            retain_song_like_raw_tracks(&mut tracks);
+        let tracks = parse_search_tracks(&data, false);
+        Ok(prepare_tracks(tracks, false))
+    }
+
+    async fn search_song_pages(&self, keyword: &str, page: u32) -> Result<Vec<Track>> {
+        const MIN_FILTERED_SONGS: usize = 20;
+        const BASE_PAGES: u32 = 2;
+        const MAX_PAGES: u32 = 3;
+
+        let start = (page.max(1) - 1) * MAX_PAGES + 1;
+        let mut collected = Vec::new();
+        let mut seen = HashSet::new();
+        let mut last_error = None;
+        let mut fetched_any = false;
+
+        for offset in 0..MAX_PAGES {
+            if offset >= BASE_PAGES && collected.len() >= MIN_FILTERED_SONGS {
+                break;
+            }
+            match self.fetch_filtered_song_page(keyword, start + offset).await {
+                Ok(tracks) => {
+                    fetched_any = true;
+                    append_unique_tracks(&mut collected, &mut seen, tracks);
+                }
+                Err(err) => last_error = Some(err),
+            }
+            if offset + 1 >= BASE_PAGES && collected.len() >= MIN_FILTERED_SONGS {
+                break;
+            }
         }
-        let mut tracks = prepare_tracks(tracks, drop_compilations);
-        if drop_compilations {
-            retain_song_like_tracks(&mut tracks);
-            refine_display_with_query(&mut tracks, trimmed);
-            retain_display_singer_matches(&mut tracks, trimmed);
-            retain_display_song_matches(&mut tracks, trimmed);
-            retain_display_not_just_singer(&mut tracks, trimmed);
-            retain_search_durations(&mut tracks);
+
+        if !collected.is_empty() {
+            return Ok(collected);
         }
-        Ok(tracks)
+        if fetched_any {
+            return Ok(collected);
+        }
+
+        let page_str = page.max(1).to_string();
+        let json = match self
+            .client
+            .get_json(
+                "/x/web-interface/search/all/v2",
+                &[("keyword", keyword), ("page", page_str.as_str())],
+                false,
+            )
+            .await
+        {
+            Ok(json) => json,
+            Err(err) => return Err(last_error.unwrap_or(err)),
+        };
+        let data = BiliClient::extract_data(json)?;
+        Ok(filter_song_tracks(
+            parse_search_tracks(&data, true),
+            keyword,
+        ))
+    }
+
+    async fn fetch_filtered_song_page(&self, keyword: &str, page: u32) -> Result<Vec<Track>> {
+        let page_str = page.max(1).to_string();
+        let json = self
+            .client
+            .get_json(
+                "/x/web-interface/search/type",
+                &[
+                    ("search_type", "video"),
+                    ("keyword", keyword),
+                    ("page", page_str.as_str()),
+                    ("page_size", "42"),
+                    ("tids", "3"),
+                    ("duration", "1"),
+                ],
+                false,
+            )
+            .await?;
+        let data = BiliClient::extract_data(json)?;
+        Ok(filter_song_tracks(
+            parse_search_tracks(&data, true),
+            keyword,
+        ))
     }
 
     /// Fetch video metadata and all pages for multi-P selection via `/x/web-interface/view`.
@@ -639,6 +695,29 @@ fn is_song_search_item(item: &Value) -> bool {
     match parse_search_typeid(item) {
         Some(tid) => SONG_SEARCH_TIDS.contains(&tid),
         None => true,
+    }
+}
+
+fn filter_song_tracks(mut tracks: Vec<Track>, keyword: &str) -> Vec<Track> {
+    retain_query_matches(&mut tracks, keyword);
+    retain_song_like_raw_tracks(&mut tracks);
+    retain_original_performance_matches(&mut tracks, keyword);
+    retain_original_singer_matches(&mut tracks, keyword);
+    let mut tracks = prepare_tracks(tracks, true);
+    retain_song_like_tracks(&mut tracks);
+    refine_display_with_query(&mut tracks, keyword);
+    retain_display_singer_matches(&mut tracks, keyword);
+    retain_display_song_matches(&mut tracks, keyword);
+    retain_display_not_just_singer(&mut tracks, keyword);
+    retain_search_durations(&mut tracks);
+    tracks
+}
+
+fn append_unique_tracks(collected: &mut Vec<Track>, seen: &mut HashSet<String>, tracks: Vec<Track>) {
+    for track in tracks {
+        if seen.insert(track.id.bvid.clone()) {
+            collected.push(track);
+        }
     }
 }
 
@@ -1333,10 +1412,12 @@ mod tests {
         assert_eq!(track.part_title, None);
 
         let reqs = recorded.lock().unwrap().clone();
-        assert_eq!(reqs.len(), 1);
+        assert_eq!(reqs.len(), 3);
         assert!(reqs[0].request_line.starts_with("GET /x/web-interface/search/type?"));
         assert!(reqs[0].request_line.contains("search_type=video"));
-        assert!(reqs[0].request_line.contains("page=2"));
+        assert!(reqs[0].request_line.contains("page=4"));
+        assert!(reqs[1].request_line.contains("page=5"));
+        assert!(reqs[2].request_line.contains("page=6"));
         assert!(reqs[0].request_line.contains("page_size=42"));
         assert!(reqs[0].request_line.contains("tids=3"));
         assert!(reqs[0].request_line.contains("duration=1"));
