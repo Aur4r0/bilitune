@@ -282,7 +282,12 @@ pub fn parse_song_display(raw_title: &str, artist_hint: &str) -> SongDisplay {
 
     title = strip_title_noise(&title);
     title = collapse_ws(&title)
-        .trim_matches(|ch| matches!(ch, '【' | '】' | '[' | ']' | '「' | '」' | '«' | '»' | '～' | '~'))
+        .trim_matches(|ch| {
+            matches!(
+                ch,
+                '【' | '】' | '[' | ']' | '「' | '」' | '«' | '»' | '～' | '~' | '@'
+            )
+        })
         .to_string();
     artist = collapse_ws(&artist)
         .trim_matches(|ch| matches!(ch, '【' | '】' | '[' | ']' | '「' | '」' | '丨' | '|'))
@@ -484,7 +489,7 @@ fn is_display_song_like(track: &Track) -> bool {
     if LEFTOVER_PLACE_TITLES.contains(&title) && !CITY_SONG_TITLES.contains(&title) {
         return false;
     }
-    if title == "爆了" {
+    if matches!(title, "爆了" | "天赐的声音" | "唱作人" | "音你而来" | "我是歌手") {
         return false;
     }
     if title.chars().count() == 6 && title.chars().all(is_cjk) {
@@ -2036,5 +2041,7 @@ mod tests {
         assert_eq!(parsed.title, "青火");
         let parsed = parse_song_display("时代少年团«相遇»", "时代少年团");
         assert_eq!(parsed.title, "相遇");
+        let parsed = parse_song_display("汪苏泷 到底深夜是谁的电话响@", "汪苏泷");
+        assert_eq!(parsed.title, "到底深夜是谁的电话响");
     }
 }
